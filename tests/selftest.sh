@@ -73,6 +73,7 @@ while [ $# -gt 0 ]; do
   shift
 done
 [ -n "${FAKE_STRAY:-}" ] && echo x > "$FAKE_STRAY"
+if [ -n "${FAKE_OUTPUT:-}" ]; then printf '%b' "$FAKE_OUTPUT"; exit 0; fi
 printf 'NOTHING_NEW\nSYNC_OK\n'
 EOF
 chmod +x "$TMP/fakebin/obsidian" "$TMP/fakebin/claude"
@@ -161,6 +162,22 @@ done
 check "sync.sh rejects unknown flags"            bash -c "! MNS_CONFIG_DIR='$TMP/cfgB' '$PKG/bin/sync.sh' --bogus >/dev/null 2>&1"
 check "backfill rejects unknown flags"           bash -c "! MNS_CONFIG_DIR='$TMP/cfgB' '$PKG/bin/backfill-transcript-stubs.sh' --bogus >/dev/null 2>&1"
 check "backfill accepts --apply --dry-run"       bash -c "MNS_CONFIG_DIR='$TMP/cfgB' '$PKG/bin/backfill-transcript-stubs.sh' --apply --dry-run 2>&1 | grep -qi 'plan'"
+
+echo "== 5a. success decides whether last_run moves"
+LR="$TMP/state/last_run"
+rm -rf "$TMP/state/lock"; rm -f "$LR"
+FAKE_OUTPUT='CREATED x.md\nSYNC_OK\n' MNS_CONFIG_DIR="$TMP/cfgB" "$PKG/bin/sync.sh" --force --write >/dev/null 2>&1 || true
+check "SYNC_OK advances last_run"                test -s "$LR"
+echo "2020-01-01T00:00:00Z" > "$LR"; rm -rf "$TMP/state/lock"
+FAKE_OUTPUT='CREATED x.md\nSYNC_FAILED\n' MNS_CONFIG_DIR="$TMP/cfgB" "$PKG/bin/sync.sh" --force --write >/dev/null 2>&1 || true
+check "SYNC_FAILED leaves last_run alone"        has "$LR" "2020-01-01T00:00:00Z"
+rm -rf "$TMP/state/lock"
+FAKE_OUTPUT='SYNC_OK\nSYNC_FAILED\n' MNS_CONFIG_DIR="$TMP/cfgB" "$PKG/bin/sync.sh" --force --write >/dev/null 2>&1 || true
+check "OK plus FAILED counts as failed"          has "$LR" "2020-01-01T00:00:00Z"
+rm -rf "$TMP/state/lock"
+FAKE_OUTPUT='SYNC_OK\nsome trailing commentary\n' MNS_CONFIG_DIR="$TMP/cfgB" "$PKG/bin/sync.sh" --force --write >/dev/null 2>&1 || true
+check "trailing commentary after SYNC_OK is fine" hasnt "$LR" "2020-01-01T00:00:00Z"
+rm -f "$LR"; rm -rf "$TMP/state/lock"
 
 echo "== 5b. transcript modes"
 make_config "$TMP/cfgH" 'SYNC_TRANSCRIPT_MODE="auto"'

@@ -336,7 +336,9 @@ fi
 # Success = a line that is exactly SYNC_OK, and NO line that is exactly SYNC_FAILED.
 # (We don't insist it's the very last line: Claude hooks can make the headless run add extra
 # commentary after it, which used to cause false failures.)
-if printf '%s\n' "$OUTPUT" | grep -qx 'SYNC_OK' && ! printf '%s\n' "$OUTPUT" | grep -qx 'SYNC_FAILED'; then
+# (Here-strings, not "printf | grep -q": with pipefail the pipe form can fail at random when grep
+#  exits early and the writer gets SIGPIPE. ShellCheck rule SC2337.)
+if grep -qx 'SYNC_OK' <<<"$OUTPUT" && ! grep -qx 'SYNC_FAILED' <<<"$OUTPUT"; then
   if [ "$MODE" = "write" ]; then
     # If any meeting was skipped as "still in progress", don't move last_run past it,
     # or we would never look at that meeting again. Use the EARLIEST held start time.

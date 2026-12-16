@@ -30,7 +30,7 @@ run() { if [ "$DRYRUN" -eq 1 ]; then echo "[dry-run] would run: $*"; else echo "
 
 [ -n "$VERSION_ARG" ] || die "Give a version, e.g. bin/release.sh 1.1.0 (see --help)"
 case "$VERSION_ARG" in v*) VERSION_ARG="${VERSION_ARG#v}" ;; esac
-echo "$VERSION_ARG" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' || die "'$VERSION_ARG' is not MAJOR.MINOR.PATCH (e.g. 1.1.0)"
+grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' <<<"$VERSION_ARG" || die "'$VERSION_ARG' is not MAJOR.MINOR.PATCH (e.g. 1.1.0)"
 TAG="v$VERSION_ARG"
 
 cd "$(git rev-parse --show-toplevel)" || die "Not inside a git repository"
