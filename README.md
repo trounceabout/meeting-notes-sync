@@ -71,6 +71,17 @@ lib/common.sh   shared settings loader                     config/     example c
 tests/          self-test                                  VERSION
 ```
 
+## Releasing (maintainers)
+`main` is protected: changes arrive by pull request and must pass the `check` workflow (shellcheck + self-test).
+Releases are driven by git tags using semantic versioning (`MAJOR.MINOR.PATCH`):
+```
+bin/release.sh 1.1.0     # pass 1: opens a PR that bumps VERSION. Merge it, then...
+bin/release.sh 1.1.0     # pass 2: tags main as v1.1.0; GitHub Actions builds and publishes the release
+bin/release.sh 1.1.0 --dry-run   # preview either pass
+```
+The release workflow refuses to publish if the tag does not match `VERSION`, the tag is not on `main`, or
+the checks fail. Release tags (`v*`) cannot be moved or deleted.
+
 ## License
 
 MIT. See [LICENSE](LICENSE).
