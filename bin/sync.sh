@@ -309,17 +309,26 @@ OUTPUT="$(claude -p "$PROMPT" \
 printf '%s\n' "$OUTPUT" | tee -a "$SYNC_LOG_FILE"
 
 # --- After-the-run safety check (write mode) -----------------------------------
-# The job should only ever touch files inside the notes and transcripts folders. If anything else in
-# the vault changed during the run (ignoring Obsidian's own .obsidian bookkeeping and the trash),
-# say so loudly in the log. It cannot be undone by the script, but it is never silent.
+# The job should only ever touch files inside the notes and transcripts folders. Two checks:
+#   1. any file elsewhere in the vault that changed during the run (Obsidian's own bookkeeping files
+#      in .obsidian and the trash are ignored, they change all the time), and
+#   2. inside .obsidian, anything that could run code or restyle the app: plugin code, CSS snippets,
+#      themes. Those are never ignored.
+# If either finds something it is said loudly in the log. The script cannot undo it, but it is never silent.
 if [ "$MODE" = "write" ] && [ -d "$SYNC_VAULT_PATH" ]; then
   STRAY="$(find "$SYNC_VAULT_PATH" -type f -newer "$RUN_MARK" \
       -not -path "$SYNC_VAULT_PATH/.obsidian/*" -not -path "$SYNC_VAULT_PATH/.trash/*" \
       -not -path "$SYNC_VAULT_PATH/$SYNC_NOTES_DIR/*" -not -path "$SYNC_VAULT_PATH/$SYNC_TRANSCRIPTS_DIR/*" \
       2>/dev/null | head -n 10 || true)"
-  if [ -n "$STRAY" ]; then
+  STRAY_CODE=""
+  if [ -d "$SYNC_VAULT_PATH/.obsidian" ]; then
+    STRAY_CODE="$(find "$SYNC_VAULT_PATH/.obsidian" -type f -newer "$RUN_MARK" \( \
+        -path '*/snippets/*' -o -path '*/themes/*' -o -name main.js -o -name manifest.json -o -name styles.css \
+        \) 2>/dev/null | head -n 10 || true)"
+  fi
+  if [ -n "$STRAY$STRAY_CODE" ]; then
     log "NOTICE: files outside the notes/transcripts folders changed during this run (you editing? otherwise check them):"
-    printf '%s\n' "$STRAY" | sed 's/^/    /' | tee -a "$SYNC_LOG_FILE"
+    printf '%s\n' "$STRAY" "$STRAY_CODE" | sed '/^$/d; s/^/    /' | tee -a "$SYNC_LOG_FILE"
   fi
 fi
 

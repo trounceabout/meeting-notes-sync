@@ -198,6 +198,15 @@ rm -f "$TMP/vault/stray.md"; : > "$TMP/sync.log"; rm -rf "$TMP/state/lock"
 FAKE_STRAY="$TMP/vault/Notes/Meetings/ok.md" MNS_CONFIG_DIR="$TMP/cfgB" "$PKG/bin/sync.sh" --force --write >/dev/null 2>&1 || true
 check "write inside the notes folder is not flagged" hasnt "$TMP/sync.log" "NOTICE"
 rm -f "$TMP/vault/Notes/Meetings/ok.md"
+# Plugin code/snippets inside .obsidian are reported; Obsidian's own bookkeeping is not.
+mkdir -p "$TMP/vault/.obsidian/plugins/x" "$TMP/vault/.obsidian/snippets"
+: > "$TMP/sync.log"; rm -rf "$TMP/state/lock"
+FAKE_STRAY="$TMP/vault/.obsidian/plugins/x/main.js" MNS_CONFIG_DIR="$TMP/cfgB" "$PKG/bin/sync.sh" --force --write >/dev/null 2>&1 || true
+check "plugin code change under .obsidian is reported" has "$TMP/sync.log" "main.js"
+: > "$TMP/sync.log"; rm -rf "$TMP/state/lock"
+FAKE_STRAY="$TMP/vault/.obsidian/workspace.json" MNS_CONFIG_DIR="$TMP/cfgB" "$PKG/bin/sync.sh" --force --write >/dev/null 2>&1 || true
+check "Obsidian's own workspace.json is not flagged"  hasnt "$TMP/sync.log" "NOTICE"
+rm -rf "$TMP/vault/.obsidian"
 check "overwrite and ../ are denied"               has "$TMP/prompt.txt.denied" 'overwrite'
 check "../ is denied"                              has "$TMP/prompt.txt.denied" '../'
 check ".obsidian is denied"                        has "$TMP/prompt.txt.denied" '.obsidian'
