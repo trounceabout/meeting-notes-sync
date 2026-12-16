@@ -110,10 +110,21 @@ fi
 READ_TOOLS="Bash(obsidian vault=$VAULT search *),Bash(obsidian vault=$VAULT read *),Bash(obsidian vault=$VAULT files *),Bash(obsidian vault=$VAULT properties *)"
 if [ "$MODE" = "write" ]; then
   # property:set only adds markers (source id/url, transcript link) to notes; never edits text.
+  # NOTE on design: I first tried to restrict these to the notes/transcripts folders with quoted path
+  # patterns (create path="Meetings/..."). It was FLAKY: whether a command matched depended on how the
+  # model happened to quote the note text that run, so legitimate writes were refused at random. So the
+  # allow rules stay simple and reliable, DENIED (below) blocks the dangerous shapes, and the script
+  # CHECKS AFTER THE RUN that nothing outside the notes/transcripts folders was touched.
   ALLOWED="$SOURCE_TOOLS,$READ_TOOLS,Bash(obsidian vault=$VAULT create *),Bash(obsidian vault=$VAULT append *),Bash(obsidian vault=$VAULT property:set *)"
 else
   ALLOWED="$SOURCE_TOOLS,$READ_TOOLS"
 fi
+# Always refused, even if something above would allow it (deny beats allow):
+#   - the "overwrite" flag (the job may create and append, never replace a note)
+#   - "../" path tricks
+#   - anything that mentions the vault's .obsidian settings/plugins folder
+DENIED='Bash(* overwrite),Bash(*" overwrite *),Bash(*../*),Bash(*/.."),Bash(*.obsidian*)'
+
 
 # --- The user's own files: filing rules (+ optional extra instructions) --------
 # The filing rules are ONE shared, user-editable file (also used by bin/propose-refile.sh) so
@@ -161,18 +172,23 @@ if [ "$SYNC_TRANSCRIPT_MODE" = "stub" ] || [ "$SYNC_TRANSCRIPT_MODE" = "auto" ];
 EOS
   if [ "$SYNC_TRANSCRIPT_MODE" = "auto" ]; then
     # In "auto" mode the page is filled in whenever the adapter's read gave us a transcript.
-    read -r -d '' AUTO_BLOCK <<'EOA' || true
+    read -r -d '' AUTO_BLOCK <<EOA || true
    AUTO MODE: if the note taker gave you a TRANSCRIPT for this meeting (see "transcript" in the read
-   instructions), make the page FULL instead of an empty stub:
+   instructions), fill the page instead of leaving an empty stub:
      - Write one line per spoken turn as  Speaker Name: text  (use the names as given, drop the
        timestamp headings, leave a blank line where a timestamp heading was).
-     - In the frontmatter use "Status: Done" and leave out the "Paste the transcript here" box.
-     - obsidian create is limited in size, so create the page with the frontmatter and the first
-       ~3000 characters of transcript (cut at the end of a line), then add the rest IN ORDER with
-       further obsidian append calls of ~3000 characters each, one call each. Write any backslash
-       as a forward slash.
-     - Then read the page back and confirm the LAST line of the transcript is there. If not, print
-       "WARN transcript incomplete <path>" and set Status back to "Needs transcript".
+     - Create the page with the normal frontmatter and "Status: Needs transcript" (NOT Done), without the
+       "Paste the transcript here" box, plus the first ~3000 characters of transcript (cut at the end of a line).
+     - Add the rest IN ORDER, one call per ~3000 characters, always in exactly this shape with path FIRST:
+         obsidian vault=$VAULT append path="<page path>" content="<chunk>"
+       (the permission rules only allow that shape).
+     - NEVER change the words of a transcript. Do not drop, reword or "fix" any text to make quoting
+       easier. If you cannot write a chunk exactly as it is, STOP: leave the page as it is with
+       "Status: Needs transcript" and print "WARN transcript incomplete <path>".
+     - Only when every chunk is written: read the page back, confirm the LAST line of the transcript is
+       there, and only then run
+         obsidian vault=$VAULT property:set name="Status" value="Done" type=text path="<page path>"
+       If that is refused, print "WARN status not set <path>".
    If there is NO transcript for a meeting, make the normal empty stub described above.
 EOA
     STUB_BLOCK="$STUB_BLOCK
@@ -194,6 +210,9 @@ SHELL RULES (required, otherwise the command is refused): run each obsidian comm
 its OWN separate Bash call, exactly in the form  obsidian vault=$VAULT <command> ...
 No pipes, no redirects (2>&1, >), no loops, no &&, ;, \$(...), backticks, or cd. To check
 many meetings, make one call per meeting. Never use any other program.
+QUOTING (required, or the command is refused): put every content="..." value in DOUBLE quotes, never
+single quotes, \$'...', or heredocs. Inside the double quotes write a double quote as \", a dollar sign
+as \\\$, and a backtick as \\\`; apostrophes need no escaping. Keep the note's words exactly; only escape.
 
 $EXTRA_BLOCK
 STEPS
@@ -278,13 +297,31 @@ log "Looking for new notes updated after $UPDATED_AFTER"
 # --no-session-persistence      : don't clutter the Claude history with frequent polls
 # --permission-mode dontAsk     : never stop to ask a question (nobody is there); anything
 #                                 not in --allowedTools is simply refused
+# A marker file lets us ask afterwards "what changed in the vault during this run?"
+RUN_MARK="$SYNC_STATE_DIR/.run_mark"; : > "$RUN_MARK"
 OUTPUT="$(claude -p "$PROMPT" \
   --model "$SYNC_MODEL" \
   --no-session-persistence \
   --permission-mode dontAsk \
-  --allowedTools "$ALLOWED" 2>&1 </dev/null)" || true   # </dev/null: don't make claude wait for piped input
+  --allowedTools "$ALLOWED" \
+  --disallowedTools "$DENIED" 2>&1 </dev/null)" || true   # </dev/null: don't make claude wait for piped input
 
 printf '%s\n' "$OUTPUT" | tee -a "$SYNC_LOG_FILE"
+
+# --- After-the-run safety check (write mode) -----------------------------------
+# The job should only ever touch files inside the notes and transcripts folders. If anything else in
+# the vault changed during the run (ignoring Obsidian's own .obsidian bookkeeping and the trash),
+# say so loudly in the log. It cannot be undone by the script, but it is never silent.
+if [ "$MODE" = "write" ] && [ -d "$SYNC_VAULT_PATH" ]; then
+  STRAY="$(find "$SYNC_VAULT_PATH" -type f -newer "$RUN_MARK" \
+      -not -path "$SYNC_VAULT_PATH/.obsidian/*" -not -path "$SYNC_VAULT_PATH/.trash/*" \
+      -not -path "$SYNC_VAULT_PATH/$SYNC_NOTES_DIR/*" -not -path "$SYNC_VAULT_PATH/$SYNC_TRANSCRIPTS_DIR/*" \
+      2>/dev/null | head -n 10 || true)"
+  if [ -n "$STRAY" ]; then
+    log "NOTICE: files outside the notes/transcripts folders changed during this run (you editing? otherwise check them):"
+    printf '%s\n' "$STRAY" | sed 's/^/    /' | tee -a "$SYNC_LOG_FILE"
+  fi
+fi
 
 # --- Only move the "last run" time forward if the run said it succeeded -------
 # Success = a line that is exactly SYNC_OK, and NO line that is exactly SYNC_FAILED.

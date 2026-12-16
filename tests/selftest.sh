@@ -41,7 +41,9 @@ fi
 
 echo "== 2. nothing personal in the package"
 # Scan every file in the package except this test (it names the patterns it looks for).
-scan() { grep -r -n -E -- "$1" "$PKG" --exclude-dir=.git --exclude=selftest.sh 2>/dev/null || true; }
+# (find, not grep -r: BSD grep on macOS did not honour --exclude-dir=.git, so it read git's own files.
+#  LICENSE is skipped because it names the public GitHub handle on purpose.)
+scan() { find "$PKG" -type f -not -path '*/.git/*' -not -name selftest.sh -not -name LICENSE -not -name .DS_Store -print0 | xargs -0 grep -n -E -- "$1" 2>/dev/null || true; }
 expect_empty "no absolute home paths" "$(scan '/Users/[A-Za-z0-9._-]+')"
 expect_empty "no email addresses" "$(scan '[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}')"
 if [ -n "${MNS_DENYLIST_FILE:-}" ] && [ -f "$MNS_DENYLIST_FILE" ]; then
@@ -65,7 +67,12 @@ cat > "$TMP/fakebin/claude" <<'EOF'
 # Saves the prompt it was given (the argument after -p) plus the --allowedTools value, and pretends
 # the sync succeeded.
 printf '%s' "$2" > "$FAKE_PROMPT_OUT"
-while [ $# -gt 0 ]; do [ "$1" = "--allowedTools" ] && printf '%s' "$2" > "$FAKE_PROMPT_OUT.tools"; shift; done
+while [ $# -gt 0 ]; do
+  [ "$1" = "--allowedTools" ] && printf '%s' "$2" > "$FAKE_PROMPT_OUT.tools"
+  [ "$1" = "--disallowedTools" ] && printf '%s' "$2" > "$FAKE_PROMPT_OUT.denied"
+  shift
+done
+[ -n "${FAKE_STRAY:-}" ] && echo x > "$FAKE_STRAY"
 printf 'NOTHING_NEW\nSYNC_OK\n'
 EOF
 chmod +x "$TMP/fakebin/obsidian" "$TMP/fakebin/claude"
@@ -126,6 +133,9 @@ check "prompt: vault name"                      has "$TMP/prompt.txt" "obsidian 
 check "prompt: custom notes folder"             has "$TMP/prompt.txt" "Notes/Meetings"
 check "prompt: extra instructions included"     has "$TMP/prompt.txt" "client calls under Clients"
 check "prompt: filing rules included"           has "$TMP/prompt.txt" "ONE ON ONE"
+check "prompt: quoting rule tells how to escape \$" has "$TMP/prompt.txt" 'a dollar sign
+as \$, and a backtick as \`'
+check "prompt: quoting rule forbids single quotes"  has "$TMP/prompt.txt" "DOUBLE quotes, never"
 check "prompt: transcript page step present"    has "$TMP/prompt.txt" "TRANSCRIPT PAGE"
 # shellcheck disable=SC2016  # the single quotes are deliberate: we search for the literal text '$SYNC_'
 expect_empty "prompt: no unexpanded SYNC_ variables" "$(grep -n -E '\$SYNC_|\$\{SYNC_' "$TMP/prompt.txt" || true)"
@@ -159,6 +169,9 @@ rm -rf "$TMP/state/lock"; : > "$TMP/prompt.txt"
 MNS_CONFIG_DIR="$TMP/cfgH" "$PKG/bin/sync.sh" --force >/dev/null 2>&1 || true
 check "auto: page-filling instructions present"  has "$TMP/prompt.txt" "AUTO MODE"
 check "auto: stub fallback still present"        has "$TMP/prompt.txt" "make the normal empty stub"
+check "auto: path-first append shape"            has "$TMP/prompt.txt" 'append path="<page path>"'
+check "auto: never alter transcript words"       has "$TMP/prompt.txt" "NEVER change the words"
+check "auto: page starts as Needs transcript"    has "$TMP/prompt.txt" '"Status: Needs transcript" (NOT Done)'
 rm -rf "$TMP/state/lock"; : > "$TMP/prompt.txt"
 MNS_CONFIG_DIR="$TMP/cfgB" "$PKG/bin/sync.sh" --force >/dev/null 2>&1 || true
 check "stub: no auto-fill instructions"          hasnt "$TMP/prompt.txt" "AUTO MODE"
@@ -167,7 +180,27 @@ echo "== 6. adapters"
 rm -rf "$TMP/state/lock"; : > "$TMP/prompt.txt"
 MNS_CONFIG_DIR="$TMP/cfgB" "$PKG/bin/sync.sh" --force --write >/dev/null 2>&1 || true
 check "granola adapter: tools passed to claude"   has "$TMP/prompt.txt.tools" "mcp__claude_ai_Granola__get_meetings"
-check "write mode: create is allowed"             has "$TMP/prompt.txt.tools" "create *"
+check "write mode: create is allowed"              has "$TMP/prompt.txt.tools" "create *"
+check "write mode: append is allowed"              has "$TMP/prompt.txt.tools" "append *"
+rm -rf "$TMP/state/lock"; rm -f "$TMP/prompt.txt.tools"
+MNS_CONFIG_DIR="$TMP/cfgB" "$PKG/bin/sync.sh" --force --dry-run >/dev/null 2>&1 || true
+check "dry-run mode: tools were passed at all"     test -s "$TMP/prompt.txt.tools"
+check "dry-run mode: no write tools"               hasnt "$TMP/prompt.txt.tools" "create"
+
+# The after-run check: a run that touches a file outside the notes/transcripts folders is reported.
+mkdir -p "$TMP/vault/Notes/Meetings"
+: > "$TMP/sync.log"
+rm -rf "$TMP/state/lock"
+FAKE_STRAY="$TMP/vault/stray.md" MNS_CONFIG_DIR="$TMP/cfgB" "$PKG/bin/sync.sh" --force --write >/dev/null 2>&1 || true
+check "stray write outside folders is reported"    has "$TMP/sync.log" "NOTICE: files outside"
+check "...and names the stray file"                has "$TMP/sync.log" "stray.md"
+rm -f "$TMP/vault/stray.md"; : > "$TMP/sync.log"; rm -rf "$TMP/state/lock"
+FAKE_STRAY="$TMP/vault/Notes/Meetings/ok.md" MNS_CONFIG_DIR="$TMP/cfgB" "$PKG/bin/sync.sh" --force --write >/dev/null 2>&1 || true
+check "write inside the notes folder is not flagged" hasnt "$TMP/sync.log" "NOTICE"
+rm -f "$TMP/vault/Notes/Meetings/ok.md"
+check "overwrite and ../ are denied"               has "$TMP/prompt.txt.denied" 'overwrite'
+check "../ is denied"                              has "$TMP/prompt.txt.denied" '../'
+check ".obsidian is denied"                        has "$TMP/prompt.txt.denied" '.obsidian'
 check "prompt: new notes use source_id"           has "$TMP/prompt.txt" "source_id:"
 check "prompt: new notes record the source name"  has "$TMP/prompt.txt" "source: granola"
 check "prompt: legacy granola_id still honoured"  has "$TMP/prompt.txt" "or as granola_id"
@@ -203,6 +236,23 @@ check "unknown adapter is refused"                bash -c "! MNS_CONFIG_DIR='$TM
 for f in sync apply-refile backfill-transcript-stubs render-templates schedule propose-refile; do
   check "help works with no config: $f"            bash -c "env -i PATH='$PATH' HOME='$TMP/nohome' bash '$PKG/bin/$f.sh' -h | grep -q 'bin/'"
 done
+
+echo "== 6b. apply-refile refuses unsafe paths"
+make_config "$TMP/cfgR"
+mkdir -p "$TMP/vault/Meetings/Meeting notes"
+printf -- '---\nDate: 2026-01-01\n---\nhand written\n' > "$TMP/vault/Meetings/Meeting notes/a.md"
+cat > "$TMP/proposal.txt" <<'EOP'
+MOVE | Meetings/Meeting notes/a.md | Meetings/Meeting notes/../../escape.md | Team meeting | -
+MOVE | Meetings/Meeting notes/a.md | .obsidian/plugins/x.md | Team meeting | -
+MOVE | Meetings/Meeting notes/a.md | Meetings/Meeting notes/.hidden/x.md | Team meeting | -
+MOVE | /etc/hosts | Meetings/Meeting notes/Team meetings/x.md | Team meeting | -
+MOVE | Meetings/Meeting notes/a.md | Meetings/Meeting notes/Team meetings/a.txt | Team meeting | -
+MOVE | Meetings/Meeting notes/a.md | Meetings/Meeting notes/Team meetings/a.md | Team meeting | -
+EOP
+REFILE_OUT="$(MNS_CONFIG_DIR="$TMP/cfgR" "$PKG/bin/apply-refile.sh" "$TMP/proposal.txt" 2>&1 || true)"
+check "refile: 5 unsafe lines rejected"          bash -c "[ \$(printf '%s\n' '$REFILE_OUT' | grep -c 'unsafe path') -eq 5 ]"
+check "refile: the legitimate move is planned"   bash -c "printf '%s\n' '$REFILE_OUT' | grep -q 'Team meetings/a.md'"
+check "refile: nothing was written outside"      test ! -e "$TMP/escape.md"
 
 echo "== 7. schedule helper (fake launchctl, fake HOME)"
 cat > "$TMP/fakebin/launchctl" <<'EOF2'

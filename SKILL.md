@@ -94,6 +94,7 @@ If it fails, read the log (`SYNC_LOG_FILE`), explain the cause, and fix the conf
 
 ## Known limits (tell the person when relevant)
 - Needs Obsidian open and the Mac awake; missed meetings are caught up on the next run.
+- Transcripts filled in by `auto` are copied by a model: nearly verbatim, but a filler word or punctuation can differ. Say so when recommending `auto`; the original stays in the note taker.
 - Gemini: only meetings that have a Google Calendar event with Gemini notes attached. Transcripts exist only when the organiser turned transcription on.
 - Granola free plan: notes only, no transcripts, 30 days of history.
 - If a meeting is already filed from one note taker, a second one is skipped (linking them is planned).

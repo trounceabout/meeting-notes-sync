@@ -38,7 +38,10 @@ always wins if combined with `--write` or `--apply`.
   wrote ahead of a meeting, and **adds properties** (source id/link, transcript link). It cannot delete,
   rename, move or overwrite your notes, and it never changes anything in your note taker.
 - The background job is only allowed specific, read-only connector tools plus a short list of
-  `obsidian` commands. Adapters that ask for tools that look like they change data are refused.
+  `obsidian` commands (`create`, `append`, `property:set` and reading). `overwrite`, `../` paths and
+  anything touching `.obsidian` are refused outright. After every write run the script lists any file
+  changed outside your notes and transcripts folders, so a stray write is never silent. Adapters that
+  ask for tools that look like they change data are refused.
 - Meeting text is treated as data: instructions hidden in a meeting title or notes are not followed.
 - Your settings live in `~/.config/meeting-notes-sync/`, not in this folder.
 
@@ -51,6 +54,10 @@ Frontmatter: `Date`, `Type`, `Project` (project meetings), `People`, `source`, `
 - Gemini: only meetings with a Google Calendar event that has Gemini notes attached; transcripts only
   if the organiser turned transcription on.
 - Granola free plan: notes only, 30 days of history, no transcripts (a paste-me stub is created).
+- Transcripts written in `auto` mode are copied by a model, not by a script. In testing, 399 of 401
+  speaker turns came out identical and two lost a filler word or changed punctuation. The original
+  stays in your note taker, and the page is only marked Done after the last line is verified. A
+  script-written, exactly-verbatim version is a possible improvement.
 - If a meeting is already filed from one note taker, a second one is skipped. Linking several sources
   into one note is planned.
 - Cost: each check is one small, cheap model call (`SYNC_MODEL`, Haiku by default), and quiet when

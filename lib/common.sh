@@ -69,6 +69,12 @@ MNS_EXTRA_FILE="$MNS_CONFIG_DIR/extra-instructions.md"
 case "$SYNC_TRANSCRIPT_MODE" in stub|auto|none) ;; *) die "SYNC_TRANSCRIPT_MODE must be 'stub', 'auto' or 'none'";; esac
 case "$SYNC_USE_LINEAR" in 0|1) ;; *) die "SYNC_USE_LINEAR must be 0 or 1";; esac
 case "$SYNC_WEEKDAYS_ONLY" in 0|1) ;; *) die "SYNC_WEEKDAYS_ONLY must be 0 or 1";; esac
+# Folder settings end up inside permission patterns for the background job, so they must be plain
+# relative folder names: no commas (they split the list), no quotes, no leading "/" or ".", no "..".
+for n in SYNC_NOTES_DIR SYNC_TRANSCRIPTS_DIR SYNC_PEOPLE_DIR SYNC_ONE_ON_ONE_DIR SYNC_ONE_ON_ONE_TRANSCRIPTS_DIR; do
+  v="${!n}"
+  case "$v" in ''|/*|.*|*,*|*\"*|*\'*|*..*|*$'\n'*) die "$n must be a plain relative folder name (got '$v')";; esac
+done
 for n in SYNC_POLL_MINUTES SYNC_HOURS_START SYNC_HOURS_END SYNC_TRANSCRIPT_RETENTION_DAYS; do
   case "${!n}" in ''|*[!0-9]*) die "$n must be a whole number";; esac
 done

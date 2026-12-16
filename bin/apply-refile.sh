@@ -38,6 +38,17 @@ PROPOSAL="${PROPOSAL:-$MNS_CONFIG_DIR/rendered/refile_proposal.txt}"
 
 trim() { sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//'; }
 
+# The proposal file was written by a model from meeting-derived text, so its paths are UNTRUSTED.
+# Accept a path only if it is a .md file inside the notes folder with no hidden or ".." segments
+# (a segment starting with a dot covers "..", "." and ".obsidian" in one rule) and no line breaks.
+safe_note_path() {
+  local p="$1"
+  case "$p" in "$SYNC_NOTES_DIR"/*.md) ;; *) return 1 ;; esac
+  case "/$p/" in */.*) return 1 ;; esac
+  case "$p" in *$'\n'*|*$'\r'*) return 1 ;; esac
+  return 0
+}
+
 moved=0; skipped=0; failed=0
 while IFS= read -r line; do
   case "$line" in MOVE\ \|*) ;; *) continue ;; esac
@@ -45,6 +56,10 @@ while IFS= read -r line; do
   new="$(printf '%s' "$line" | awk -F' \\| ' '{print $3}' | trim)"
   typ="$(printf '%s' "$line" | awk -F' \\| ' '{print $4}' | trim)"
   prj="$(printf '%s' "$line" | awk -F' \\| ' '{print $5}' | trim)"
+
+  if ! safe_note_path "$cur" || ! safe_note_path "$new"; then
+    echo "SKIP (unsafe path) $cur -> $new"; skipped=$((skipped+1)); continue
+  fi
 
   # Never trust a "hand-written/synced" label from the proposal: a source_id (or legacy granola_id) means the sync made it.
   if grep -q -E '^(source_id|granola_id):' "$SYNC_VAULT_PATH/$cur" 2>/dev/null; then origin=synced; else origin=hand; fi
