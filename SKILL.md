@@ -56,7 +56,7 @@ Ask, in this order. Show the default in brackets.
 5. **Folders**: notes folder [Meetings/Meeting notes], transcripts folder [Meetings/Transcripts], people-pages folder [People]. Offer to keep the defaults in one question.
 6. **One-on-ones**: "Who are your regular 1:1s?" (`SYNC_ONE_ON_ONE_PEOPLE`, comma separated). Explain: a meeting counts as a 1:1 only when its TITLE says so, so most "small" meetings are filed as project or team meetings. Leave empty if unsure.
 7. **Categories**: explain the default kinds (One on Ones, Standups, All-hands, Team meetings, Projects/<name>). Ask if they use Linear and want its project names as a hint for project folders (`SYNC_USE_LINEAR=1`; needs the Linear connector, read-only). Ask for any extra rule in their own words; those go into `filing-rules.md` in step 3.
-8. **Transcripts** (`SYNC_TRANSCRIPT_MODE`): `auto` (fill the page when the source has a transcript, else leave a paste-me stub), `stub` (always an empty page to paste into) or `none`. Recommend `auto` for Gemini and `stub` for free Granola. If the note taker deletes transcripts after N days, ask N (`SYNC_TRANSCRIPT_RETENTION_DAYS`).
+8. **Transcripts** (`SYNC_TRANSCRIPT_MODE`): `auto` (the script fills the page when the source has a transcript, else leaves a paste-me stub; Gemini only for now), `stub` (always an empty page to paste into) or `none`. Recommend `auto` for Gemini and `stub` for free Granola. If the note taker deletes transcripts after N days, ask N (`SYNC_TRANSCRIPT_RETENTION_DAYS`).
 9. **Schedule**: check every [10] minutes, between hours [7] and [19], weekdays only [yes] (`SYNC_POLL_MINUTES`, `SYNC_HOURS_START/END`, `SYNC_WEEKDAYS_ONLY`).
 10. **Anything else?** "Is there anything else you want this to do or avoid? Write it in your own words, or say none." Save the text exactly as written to `~/.config/meeting-notes-sync/extra-instructions.md`. It is added to the job's instructions, but the job's safety rules always outrank it. If a request would need deleting or changing existing notes, explain that this tool cannot do that.
 
@@ -94,7 +94,7 @@ If it fails, read the log (`SYNC_LOG_FILE`), explain the cause, and fix the conf
 
 ## Known limits (tell the person when relevant)
 - Needs Obsidian open and the Mac awake; missed meetings are caught up on the next run.
-- Transcripts filled in by `auto` are copied by a model: nearly verbatim, but a filler word or punctuation can differ. Say so when recommending `auto`; the original stays in the note taker.
+- `auto` transcripts are written by the script (exact copy, verified), not the model. They need an adapter with `ADAPTER_TRANSCRIPT_TOOL` (Gemini today); other sources fall back to the stub. While writing, the run is recorded on disk briefly and the script deletes that recording afterwards.
 - Gemini: only meetings that have a Google Calendar event with Gemini notes attached. Transcripts exist only when the organiser turned transcription on.
 - Granola free plan: notes only, no transcripts, 30 days of history.
 - If a meeting is already filed from one note taker, a second one is skipped (linking them is planned).

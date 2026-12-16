@@ -30,11 +30,11 @@ expect_empty() {                               # expect_empty "<description>" "<
 }
 
 echo "== 1. syntax and lint"
-for f in "$PKG"/bin/*.sh "$PKG"/lib/common.sh "$PKG"/tests/selftest.sh; do
+for f in "$PKG"/bin/*.sh "$PKG"/lib/*.sh "$PKG"/tests/selftest.sh; do
   check "bash -n $(basename "$f")" bash -n "$f"
 done
 if command -v shellcheck >/dev/null 2>&1; then
-  check "shellcheck (all scripts)" bash -c "cd '$PKG' && shellcheck bin/*.sh lib/common.sh tests/selftest.sh"
+  check "shellcheck (all scripts)" bash -c "cd '$PKG' && shellcheck bin/*.sh lib/*.sh tests/selftest.sh"
 else
   echo "  skip  shellcheck not installed"
 fi
@@ -137,6 +137,7 @@ check "prompt: filing rules included"           has "$TMP/prompt.txt" "ONE ON ON
 check "prompt: quoting rule tells how to escape \$" has "$TMP/prompt.txt" 'a dollar sign
 as \$, and a backtick as \`'
 check "prompt: quoting rule forbids single quotes"  has "$TMP/prompt.txt" "DOUBLE quotes, never"
+check "prompt: size rule (commands over ~9000 chars are refused)" has "$TMP/prompt.txt" "Keep EVERY obsidian command under 6000 characters"
 check "prompt: transcript page step present"    has "$TMP/prompt.txt" "TRANSCRIPT PAGE"
 # shellcheck disable=SC2016  # the single quotes are deliberate: we search for the literal text '$SYNC_'
 expect_empty "prompt: no unexpanded SYNC_ variables" "$(grep -n -E '\$SYNC_|\$\{SYNC_' "$TMP/prompt.txt" || true)"
@@ -180,18 +181,137 @@ check "trailing commentary after SYNC_OK is fine" hasnt "$LR" "2020-01-01T00:00:
 rm -f "$LR"; rm -rf "$TMP/state/lock"
 
 echo "== 5b. transcript modes"
-make_config "$TMP/cfgH" 'SYNC_TRANSCRIPT_MODE="auto"'
+# Auto mode needs an adapter that can hand over a transcript document (gemini); granola cannot.
+make_config "$TMP/cfgH" 'SYNC_TRANSCRIPT_MODE="auto"' 'SYNC_SOURCE="gemini"'
 cp "$TMP/outA/filing-rules.md" "$TMP/cfgH/filing-rules.md"
 rm -rf "$TMP/state/lock"; : > "$TMP/prompt.txt"
+MNS_CONFIG_DIR="$TMP/cfgH" "$PKG/bin/sync.sh" --force --write >/dev/null 2>&1 || true
+check "auto: script-written instructions present" has "$TMP/prompt.txt" "AUTO MODE"
+check "auto: stub is still made first"            has "$TMP/prompt.txt" "make the normal stub page"
+check "auto: model reports the page by a TRANSCRIPT line" has "$TMP/prompt.txt" "TRANSCRIPT <page path> <source id>"
+check "auto: model told never to type the transcript" has "$TMP/prompt.txt" "do NOT copy, type or"
+check "auto: no chunked append any more"          hasnt "$TMP/prompt.txt" "one call per ~3000 characters"
+check "auto: page starts as Needs transcript"     has "$TMP/prompt.txt" "Status: Needs transcript"
+rm -rf "$TMP/state/lock"; : > "$TMP/prompt.txt"
 MNS_CONFIG_DIR="$TMP/cfgH" "$PKG/bin/sync.sh" --force >/dev/null 2>&1 || true
-check "auto: page-filling instructions present"  has "$TMP/prompt.txt" "AUTO MODE"
-check "auto: stub fallback still present"        has "$TMP/prompt.txt" "make the normal empty stub"
-check "auto: path-first append shape"            has "$TMP/prompt.txt" 'append path="<page path>"'
-check "auto: never alter transcript words"       has "$TMP/prompt.txt" "NEVER change the words"
-check "auto: page starts as Needs transcript"    has "$TMP/prompt.txt" '"Status: Needs transcript" (NOT Done)'
+check "auto: a dry run gets no TRANSCRIPT lines"  hasnt "$TMP/prompt.txt" "AUTO MODE"
+make_config "$TMP/cfgG" 'SYNC_TRANSCRIPT_MODE="auto"'
+cp "$TMP/outA/filing-rules.md" "$TMP/cfgG/filing-rules.md"
+rm -rf "$TMP/state/lock"; : > "$TMP/prompt.txt"
+MNS_CONFIG_DIR="$TMP/cfgG" "$PKG/bin/sync.sh" --force --write >/dev/null 2>&1 || true
+check "auto + adapter without transcripts = stub" hasnt "$TMP/prompt.txt" "AUTO MODE"
 rm -rf "$TMP/state/lock"; : > "$TMP/prompt.txt"
 MNS_CONFIG_DIR="$TMP/cfgB" "$PKG/bin/sync.sh" --force >/dev/null 2>&1 || true
 check "stub: no auto-fill instructions"          hasnt "$TMP/prompt.txt" "AUTO MODE"
+
+echo "== 5c. script-written transcripts"
+# The Gemini extractor, on a made-up document in the shape the Drive connector returns.
+DOC="$TMP/doc.txt"
+# shellcheck disable=SC2016  # the $ and backtick in the sample text are meant literally
+printf '%s\n' \
+  '# **Quick notes**  ' '' 'Some quick notes.' '' \
+  '# **Full notes***' '' '### **Summary**' '' 'A summary.' '' \
+  '# **Transcript***  ' '*' '' ' Dec 15, 2026' '' '## **Test meeting - Transcript**' '' '### **00:00:03**' '' '  ' '' \
+  '**Ann Example:** Hello there.' '' \
+  '**Bob Sample:** Oh s\*\*\*. Okay, yes: "quoted", $5 and `tick`.' '' \
+  '### **00:00:55**' '' '**Ann Example:** Second block.' '' '  ' '  ' '' \
+  '### **Transcription ended after 00:01:10**' '' '  ' '*This editable transcript was computer generated and might contain errors.*' > "$DOC"
+# shellcheck disable=SC2016
+printf '%s\n' 'Ann Example: Hello there.' 'Bob Sample: Oh s\*\*\*. Okay, yes: "quoted", $5 and `tick`.' '' 'Ann Example: Second block.' > "$TMP/expected-tr.txt"
+perl "$PKG/sources/gemini/transcript.pl" < "$DOC" > "$TMP/got-tr.txt"
+check "extractor: exact words, no headings or footer" cmp "$TMP/expected-tr.txt" "$TMP/got-tr.txt"
+printf '# **Quick notes**\n\nOnly notes here.\n' | perl "$PKG/sources/gemini/transcript.pl" > "$TMP/none-tr.txt"
+check "extractor: no Transcript tab = nothing"       test ! -s "$TMP/none-tr.txt"
+
+# A fake `claude` that behaves like the recording run: writes the stub page, then emits stream-json
+# whose Drive result is either inline or parked in a file (the way Claude Code parks big results).
+mkdir -p "$TMP/fakebin2"
+cat > "$TMP/fakebin2/claude" <<'EOF'
+#!/bin/sh
+SID=11111111-2222-3333-4444-555555555555
+PERSIST_DIR="$HOME/.claude/projects/-fake/$SID/tool-results"
+mkdir -p "$(dirname "$FAKE_VAULT/$FAKE_PAGE")"
+printf '%b' "$FAKE_PAGE_TEXT" > "$FAKE_VAULT/$FAKE_PAGE"
+export FAKE_SID="$SID" PERSIST_DIR
+perl -MJSON::PP -e '
+  local $/; open my $f, "<", $ENV{FAKE_DOCFILE} or die; my $doc = <$f>;
+  my $j = JSON::PP->new->utf8;
+  my $wrapped = $j->encode({fileContent => $doc});
+  my $content = $wrapped;
+  if ($ENV{FAKE_PERSIST}) {
+    system("mkdir", "-p", $ENV{PERSIST_DIR});
+    my $p = "$ENV{PERSIST_DIR}/toolu_FAKE1.txt";
+    open my $o, ">", $p or die; print $o $wrapped; close $o;
+    open my $s, ">", "$ENV{HOME}/.claude/projects/-fake/$ENV{FAKE_SID}.jsonl" or die; print $s "{}\n"; close $s;
+    $content = "<persisted-output>\nOutput too large. Full output saved to: $p\n\nPreview (first 2KB):\n" . substr($wrapped, 0, 100);
+  }
+  my @ev = (
+    {type=>"system", subtype=>"init", session_id=>$ENV{FAKE_SID}},
+    {type=>"assistant", message=>{content=>[{type=>"tool_use", id=>"toolu_X1", name=>"mcp__claude_ai_Google_Drive__read_file_content", input=>{fileId=>$ENV{FAKE_ID}}}]}},
+    {type=>"user", message=>{content=>[{type=>"tool_result", tool_use_id=>"toolu_X1", content=>$content}]}},
+    {type=>"result", subtype=>"success", result=>$ENV{FAKE_RESULT}},
+  );
+  print $j->encode($_), "\n" for @ev;
+'
+EOF
+chmod +x "$TMP/fakebin2/claude"
+STUB='---\nDate: 2026-12-15\nType:\n  - Transcript\nMeeting: "[[Test meeting]]"\nStatus: Needs transcript\n---\n> [!todo] Paste the transcript here\n> Transcripts cannot be exported automatically.\n\n'
+PAGE="Meetings/Transcripts/Test meeting - Transcript.md"
+make_config "$TMP/cfgT" 'SYNC_TRANSCRIPT_MODE="auto"' 'SYNC_SOURCE="gemini"'
+cp "$TMP/outA/filing-rules.md" "$TMP/cfgT/filing-rules.md"
+run_auto() {   # run_auto <persist 0|1> <page text> <TRANSCRIPT line>; leaves the vault page and log to inspect
+  rm -rf "$TMP/state/lock" "$TMP/vault/Meetings" "$TMP/home2"; mkdir -p "$TMP/home2"; : > "$TMP/sync.log"
+  PATH="$TMP/fakebin2:$PATH" HOME="$TMP/home2" MNS_CONFIG_DIR="$TMP/cfgT" FAKE_VAULT="$TMP/vault" FAKE_PAGE="$PAGE" \
+    FAKE_PAGE_TEXT="$2" FAKE_DOCFILE="$DOC" FAKE_ID="DOCID123456" FAKE_PERSIST="$1" \
+    FAKE_RESULT="$(printf 'CREATED x.md\n%s\nSYNC_OK' "$3")" "$PKG/bin/sync.sh" --force --write >/dev/null 2>&1 || true
+}
+body_after_frontmatter() { awk 'f{print} /^---$/{n++; if(n==2)f=1}' "$1"; }
+
+for persist in 0 1; do
+  run_auto "$persist" "$STUB" "TRANSCRIPT $PAGE DOCID123456"
+  P="$TMP/vault/$PAGE"
+  check "persist=$persist: transcript is word-for-word the extraction" bash -c "$(declare -f body_after_frontmatter); body_after_frontmatter '$P' | cmp - '$TMP/expected-tr.txt'"
+  check "persist=$persist: status flipped to Done"       has "$P" "Status: Done"
+  check "persist=$persist: no Needs transcript left"     hasnt "$P" "Needs transcript"
+  check "persist=$persist: paste box removed"            hasnt "$P" "Paste the transcript here"
+  check "persist=$persist: frontmatter kept"             has "$P" 'Meeting: "[[Test meeting]]"'
+  check "persist=$persist: log says written"             has "$TMP/sync.log" "TRANSCRIPT_WRITTEN"
+  check "persist=$persist: last_run advanced"            test -s "$TMP/state/last_run"
+  rm -f "$TMP/state/last_run"
+  expect_empty "persist=$persist: Claude's copy of the transcript is deleted" "$(find "$TMP/home2/.claude" -type f 2>/dev/null)"
+  expect_empty "persist=$persist: no temp files left"    "$(find "$TMP/state" -name 'stream.*' -o -name 'docs.*' -o -name 'persisted.*' 2>/dev/null; find "$TMP/vault/Meetings" -name '.mns-tmp*' 2>/dev/null)"
+done
+
+# Cleanup must only remove what this run made.
+run_auto 1 "$STUB" "TRANSCRIPT $PAGE DOCID123456"   # (creates $TMP/home2 fresh, so plant the decoy first below)
+mkdir -p "$TMP/home2/.claude/projects/-fake/99999999-8888-7777-6666-555555555555/tool-results"
+echo keep > "$TMP/home2/.claude/projects/-fake/99999999-8888-7777-6666-555555555555/tool-results/toolu_OTHER.txt"
+rm -rf "$TMP/state/lock" "$TMP/vault/Meetings"
+PATH="$TMP/fakebin2:$PATH" HOME="$TMP/home2" MNS_CONFIG_DIR="$TMP/cfgT" FAKE_VAULT="$TMP/vault" FAKE_PAGE="$PAGE" FAKE_PAGE_TEXT="$STUB" \
+  FAKE_DOCFILE="$DOC" FAKE_ID="DOCID123456" FAKE_PERSIST=1 FAKE_RESULT="$(printf 'TRANSCRIPT %s DOCID123456\nSYNC_OK' "$PAGE")" "$PKG/bin/sync.sh" --force --write >/dev/null 2>&1 || true
+check "cleanup leaves other sessions alone"        test -f "$TMP/home2/.claude/projects/-fake/99999999-8888-7777-6666-555555555555/tool-results/toolu_OTHER.txt"
+check "cleanup removes this run's session folder"  test ! -e "$TMP/home2/.claude/projects/-fake/11111111-2222-3333-4444-555555555555"
+rm -f "$TMP/state/last_run"
+
+# Safety: pages the script must refuse to touch.
+run_auto 0 "$STUB" "TRANSCRIPT Meetings/Notes/x.md DOCID123456"
+check "refuses a page outside the transcripts folder" has "$TMP/sync.log" "outside Meetings/Transcripts"
+run_auto 0 "$STUB" "TRANSCRIPT Meetings/Transcripts/../Notes/x.md DOCID123456"
+check "refuses dot segments in the page path"        has "$TMP/sync.log" "dot segments"
+USERPAGE="${STUB}Something I pasted myself.\n"
+run_auto 0 "$USERPAGE" "TRANSCRIPT $PAGE DOCID123456"
+check "refuses a page the user has already edited"   has "$TMP/sync.log" "not an untouched"
+check "the edited page is left exactly as it was"    has "$TMP/vault/$PAGE" "Something I pasted myself."
+check "the edited page keeps Needs transcript"       has "$TMP/vault/$PAGE" "Status: Needs transcript"
+run_auto 0 "$STUB" "TRANSCRIPT $PAGE OTHERDOC9999"
+check "no saved result for that id = stays a stub"   has "$TMP/vault/$PAGE" "Needs transcript"
+printf '# **Quick notes**\n\nno transcript here\n' > "$TMP/doc-none.txt"
+SAVE_DOC="$DOC"; DOC="$TMP/doc-none.txt"
+run_auto 0 "$STUB" "TRANSCRIPT $PAGE DOCID123456"
+DOC="$SAVE_DOC"
+check "doc without transcript = stub stays"          has "$TMP/vault/$PAGE" "Needs transcript"
+check "doc without transcript = warning logged"      has "$TMP/sync.log" "has no transcript"
+rm -f "$TMP/state/last_run"; rm -rf "$TMP/vault/Meetings" "$TMP/home2"
 
 echo "== 6. adapters"
 rm -rf "$TMP/state/lock"; : > "$TMP/prompt.txt"

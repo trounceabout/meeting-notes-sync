@@ -96,6 +96,7 @@ for f in adapter.env list.md read.md; do
   [ -f "$MNS_ADAPTER_DIR/$f" ] || die "Adapter '$SYNC_SOURCE' is missing $f (in $MNS_ADAPTER_DIR)"
 done
 ADAPTER_LABEL=""; ADAPTER_TOOLS=""; ADAPTER_TRANSCRIPTS="no"
+ADAPTER_TRANSCRIPT_TOOL=""; ADAPTER_TRANSCRIPT_ID_FIELD=""   # optional: lets the SCRIPT write transcripts (see lib/transcripts.sh)
 # shellcheck source=/dev/null
 source "$MNS_ADAPTER_DIR/adapter.env"
 [ -n "$ADAPTER_TOOLS" ] || die "Adapter '$SYNC_SOURCE' lists no ADAPTER_TOOLS"
@@ -107,6 +108,14 @@ for t in ${ADAPTER_TOOLS//,/ }; do
       die "Adapter '$SYNC_SOURCE' asks for a tool that looks like it can change data ($t). The sync is read-only on the source side." ;;
   esac
 done
+
+# Script-written transcripts (optional per adapter): the connector tool whose result holds the transcript,
+# the name of its "which document" argument, and an extractor sources/<name>/transcript.pl.
+if [ -n "$ADAPTER_TRANSCRIPT_TOOL" ]; then
+  case ",$ADAPTER_TOOLS," in *",$ADAPTER_TRANSCRIPT_TOOL,"*) ;; *) die "Adapter '$SYNC_SOURCE': ADAPTER_TRANSCRIPT_TOOL must also be listed in ADAPTER_TOOLS";; esac
+  case "$ADAPTER_TRANSCRIPT_ID_FIELD" in ''|*[!A-Za-z0-9_]*) die "Adapter '$SYNC_SOURCE': ADAPTER_TRANSCRIPT_ID_FIELD must be a plain argument name";; esac
+  [ -f "$MNS_ADAPTER_DIR/transcript.pl" ] || die "Adapter '$SYNC_SOURCE' sets ADAPTER_TRANSCRIPT_TOOL but has no transcript.pl"
+fi
 
 # A timestamped message that goes to the screen and the log file.
 # (MODE is set by the calling script, e.g. "dry-run" or "write".)

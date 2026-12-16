@@ -54,10 +54,11 @@ Frontmatter: `Date`, `Type`, `Project` (project meetings), `People`, `source`, `
 - Gemini: only meetings with a Google Calendar event that has Gemini notes attached; transcripts only
   if the organiser turned transcription on.
 - Granola free plan: notes only, 30 days of history, no transcripts (a paste-me stub is created).
-- Transcripts written in `auto` mode are copied by a model, not by a script. In testing, 399 of 401
-  speaker turns came out identical and two lost a filler word or changed punctuation. The original
-  stays in your note taker, and the page is only marked Done after the last line is verified. A
-  script-written, exactly-verbatim version is a possible improvement.
+- In `auto` mode the **script** writes the transcript, not the model: it takes the text the connector
+  returned, copies the speaker turns exactly (word for word), checks the written page, and only then
+  marks it Done. To do that it runs Claude in a recording mode and keeps that session on disk for the
+  few seconds it needs; the script deletes the session and Claude's copy of the transcript again
+  afterwards. Only the Gemini adapter supports `auto` so far; other sources get the paste-me stub.
 - If a meeting is already filed from one note taker, a second one is skipped. Linking several sources
   into one note is planned.
 - Cost: each check is one small, cheap model call (`SYNC_MODEL`, Haiku by default), and quiet when
