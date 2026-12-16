@@ -30,6 +30,8 @@ case " $* " in *" -h "*|*" --help "*) sed -n '2,24p' "$0"; exit 0 ;; esac
 
 # shellcheck source=../lib/common.sh
 source "$(dirname "$0")/../lib/common.sh"
+# shellcheck source=../lib/transcripts.sh
+source "$(dirname "$0")/../lib/transcripts.sh"
 
 VAULT="$SYNC_VAULT_NAME"
 LAST_RUN_FILE="$SYNC_STATE_DIR/last_run"
@@ -72,7 +74,17 @@ if ! mkdir "$LOCK_DIR" 2>/dev/null; then
   log "Another run is in progress, skipping."
   exit 0
 fi
-trap 'rmdir "$LOCK_DIR"' EXIT   # always release the lock, even on errors
+# Script-written transcripts (see lib/transcripts.sh) leave temp files and a Claude session behind;
+# remove them whenever we stop, even on errors. (Empty variables make this a no-op.)
+STREAM_RAW=""; STREAM_DOCS=""; STREAM_SID=""; STREAM_PERSISTED=""
+cleanup() {
+  cleanup_run_leftovers "$STREAM_SID" "$STREAM_PERSISTED"
+  [ -n "$STREAM_RAW" ] && rm -f "$STREAM_RAW"
+  [ -n "$STREAM_PERSISTED" ] && rm -f "$STREAM_PERSISTED"
+  [ -n "$STREAM_DOCS" ] && rm -rf "$STREAM_DOCS"
+  rmdir "$LOCK_DIR"
+}
+trap cleanup EXIT   # always release the lock and tidy up, even on errors
 
 # --- The Obsidian app must be running -----------------------------------------
 # macOS has no `timeout` command, so we use perl's alarm: if the CLI hasn't answered in
@@ -155,6 +167,9 @@ LIST_TEXT="$(fill_adapter "$MNS_ADAPTER_DIR/list.md")"
 READ_TEXT="$(fill_adapter "$MNS_ADAPTER_DIR/read.md")"
 
 # --- Transcript pages (stubs) -------------------------------------------------
+# STREAM=1: the run is recorded in full (stream-json) so the script can write transcripts itself.
+STREAM=0
+if [ "$SYNC_TRANSCRIPT_MODE" = "auto" ] && [ "$MODE" = "write" ] && [ -n "$ADAPTER_TRANSCRIPT_TOOL" ]; then STREAM=1; fi
 if [ "$SYNC_TRANSCRIPT_MODE" = "stub" ] || [ "$SYNC_TRANSCRIPT_MODE" = "auto" ]; then
   # (Generic wording: for sources whose transcripts can't be exported automatically.)
   read -r -d '' STUB_BLOCK <<EOS || true
@@ -170,26 +185,16 @@ if [ "$SYNC_TRANSCRIPT_MODE" = "stub" ] || [ "$SYNC_TRANSCRIPT_MODE" = "auto" ];
      obsidian vault=$VAULT property:set name="Transcript" value="[[<Note name> - Transcript]]" type=text path="<note path>"
    If the page already exists, do not overwrite it; just add the link.
 EOS
-  if [ "$SYNC_TRANSCRIPT_MODE" = "auto" ]; then
-    # In "auto" mode the page is filled in whenever the adapter's read gave us a transcript.
+  if [ "$STREAM" -eq 1 ]; then
+    # Auto mode: the model only makes the stub and reports it. THE SCRIPT writes the transcript
+    # (lib/transcripts.sh), so the words are copied exactly and never pass through the model.
     read -r -d '' AUTO_BLOCK <<EOA || true
-   AUTO MODE: if the note taker gave you a TRANSCRIPT for this meeting (see "transcript" in the read
-   instructions), fill the page instead of leaving an empty stub:
-     - Write one line per spoken turn as  Speaker Name: text  (use the names as given, drop the
-       timestamp headings, leave a blank line where a timestamp heading was).
-     - Create the page with the normal frontmatter and "Status: Needs transcript" (NOT Done), without the
-       "Paste the transcript here" box, plus the first ~3000 characters of transcript (cut at the end of a line).
-     - Add the rest IN ORDER, one call per ~3000 characters, always in exactly this shape with path FIRST:
-         obsidian vault=$VAULT append path="<page path>" content="<chunk>"
-       (the permission rules only allow that shape).
-     - NEVER change the words of a transcript. Do not drop, reword or "fix" any text to make quoting
-       easier. If you cannot write a chunk exactly as it is, STOP: leave the page as it is with
-       "Status: Needs transcript" and print "WARN transcript incomplete <path>".
-     - Only when every chunk is written: read the page back, confirm the LAST line of the transcript is
-       there, and only then run
-         obsidian vault=$VAULT property:set name="Status" value="Done" type=text path="<page path>"
-       If that is refused, print "WARN status not set <path>".
-   If there is NO transcript for a meeting, make the normal empty stub described above.
+   AUTO MODE: if the read instructions gave you a TRANSCRIPT for this meeting, do NOT copy, type or
+   print any of it: the script fills the page after you finish. Just make the normal stub page above,
+   and then print one extra line, right after that meeting's CREATED/MERGED line, exactly:
+     TRANSCRIPT <page path> <source id>
+   (the page path you created, and the meeting's source id). Print it only for a page you created
+   in this run, and only when the meeting HAS a transcript.
 EOA
     STUB_BLOCK="$STUB_BLOCK
 $AUTO_BLOCK"
@@ -213,6 +218,11 @@ many meetings, make one call per meeting. Never use any other program.
 QUOTING (required, or the command is refused): put every content="..." value in DOUBLE quotes, never
 single quotes, \$'...', or heredocs. Inside the double quotes write a double quote as \", a dollar sign
 as \\\$, and a backtick as \\\`; apostrophes need no escaping. Keep the note's words exactly; only escape.
+SIZE (required, or the command is refused): Claude Code refuses any single command longer than about 9000
+characters. Keep EVERY obsidian command under 6000 characters in total. Longer text (a long note body or
+summary) goes in several commands: create the note with the frontmatter and the first part, then add the
+rest IN ORDER with  obsidian vault=$VAULT append path="<path>" content="<next part>" , cutting each part
+at the end of a line. Never shorten or reword the text to make it fit.
 
 $EXTRA_BLOCK
 STEPS
@@ -277,8 +287,7 @@ $(printf '%s\n' "$READ_TEXT" | sed 's/^/   /')
 5. $FILING_RULES
 6. In write mode create it with:
      obsidian vault=$VAULT create path="<path>" content="<note text>"
-   (\\n in content becomes a newline. If the note is long or contains backslashes,
-   create it with the frontmatter and first section, then add the rest with append.)
+   (\\n in content becomes a newline. Remember the SIZE rule above: long notes are created in parts.)
    After each create, read the note back and confirm the first line is "---".
 $STUB_BLOCK
 7. Finish by printing one line per meeting: "CREATED <path>", "MERGED <path>", or
@@ -294,19 +303,49 @@ log "Looking for new notes updated after $UPDATED_AFTER"
 
 # --- Run the headless Claude --------------------------------------------------
 # --model                       : small and cheap by default; this is a mechanical job
-# --no-session-persistence      : don't clutter the Claude history with frequent polls
+# --no-session-persistence      : don't clutter the Claude history with frequent polls (not used in
+#                                 recording mode, see below)
 # --permission-mode dontAsk     : never stop to ask a question (nobody is there); anything
 #                                 not in --allowedTools is simply refused
 # A marker file lets us ask afterwards "what changed in the vault during this run?"
 RUN_MARK="$SYNC_STATE_DIR/.run_mark"; : > "$RUN_MARK"
-OUTPUT="$(claude -p "$PROMPT" \
-  --model "$SYNC_MODEL" \
-  --no-session-persistence \
-  --permission-mode dontAsk \
-  --allowedTools "$ALLOWED" \
-  --disallowedTools "$DENIED" 2>&1 </dev/null)" || true   # </dev/null: don't make claude wait for piped input
+if [ "$STREAM" -eq 1 ]; then
+  # Recording mode. Two differences from the normal run:
+  #  * --output-format stream-json --verbose: every connector result is written out byte for byte.
+  #  * no --no-session-persistence: Claude Code keeps big results in a file that we read; the script
+  #    deletes that file and the session again when it is done (cleanup_run_leftovers).
+  STREAM_RAW="$(mktemp "$SYNC_STATE_DIR/stream.XXXXXX")"
+  STREAM_DOCS="$(mktemp -d "$SYNC_STATE_DIR/docs.XXXXXX")"
+  STREAM_PERSISTED="$(mktemp "$SYNC_STATE_DIR/persisted.XXXXXX")"
+  claude -p "$PROMPT" \
+    --model "$SYNC_MODEL" \
+    --output-format stream-json --verbose \
+    --permission-mode dontAsk \
+    --allowedTools "$ALLOWED" \
+    --disallowedTools "$DENIED" >"$STREAM_RAW" 2>"$STREAM_RAW.err" </dev/null || true
+  STREAM_SID="$(perl "$MNS_PKG_DIR/lib/stream.pl" session "$STREAM_RAW" 2>/dev/null || true)"
+  if ! OUTPUT="$(perl "$MNS_PKG_DIR/lib/stream.pl" result "$STREAM_RAW" 2>/dev/null)"; then
+    OUTPUT="$(cat "$STREAM_RAW.err" 2>/dev/null || true)"   # no final result: show whatever went wrong
+  fi
+  rm -f "$STREAM_RAW.err"
+  perl "$MNS_PKG_DIR/lib/stream.pl" docs "$STREAM_RAW" "$ADAPTER_TRANSCRIPT_TOOL" "$ADAPTER_TRANSCRIPT_ID_FIELD" "$STREAM_DOCS" \
+    2>/dev/null | sed -n 's/^persisted //p' > "$STREAM_PERSISTED" || true
+else
+  OUTPUT="$(claude -p "$PROMPT" \
+    --model "$SYNC_MODEL" \
+    --no-session-persistence \
+    --permission-mode dontAsk \
+    --allowedTools "$ALLOWED" \
+    --disallowedTools "$DENIED" 2>&1 </dev/null)" || true   # </dev/null: don't make claude wait for piped input
+fi
 
 printf '%s\n' "$OUTPUT" | tee -a "$SYNC_LOG_FILE"
+
+# --- Script-written transcripts (auto mode) -----------------------------------
+if [ "$STREAM" -eq 1 ]; then
+  finish_transcripts "$OUTPUT" "$STREAM_DOCS"
+  cleanup_run_leftovers "$STREAM_SID" "$STREAM_PERSISTED"   # transcripts are in the vault now; drop Claude's copies
+fi
 
 # --- After-the-run safety check (write mode) -----------------------------------
 # The job should only ever touch files inside the notes and transcripts folders. Two checks:
