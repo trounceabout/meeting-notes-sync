@@ -9,7 +9,7 @@ takers with a small adapter (see `sources/_template/`). macOS only.
 
 ## What you need
 - A Mac, with **Claude Code** installed (the job runs `claude -p` in the background).
-- **Obsidian** (app open) with the **command line interface enabled** (Settings > General).
+- **Obsidian** to read your notes. The sync writes straight into the vault folder, so Obsidian does **not** need to be open (and no window pops up). Only the optional `SYNC_VAULT_BACKEND="obsidian"` mode needs the app open with the **command line interface enabled** (Settings > General).
 - A vault that is **not** inside iCloud Drive (placeholder files break the CLI).
 - The Claude **connector** for your note taker: Granola, or both **Google Calendar and Google Drive** for Gemini.
 - Optional: the Linear connector (read-only) to use Linear project names for project folders.
@@ -33,13 +33,18 @@ tests/selftest.sh                                              checks the packag
 Every command that can change something is a **dry run unless you say otherwise**, and `--dry-run`
 always wins if combined with `--write` or `--apply`.
 
+> The helper scripts you run by hand (`apply-refile.sh`, `propose-refile.sh`, `backfill-transcript-stubs.sh`)
+> still use the Obsidian CLI, so they need the app open. Only the background sync is app-free.
+
 ## Safety model
 - It **creates** notes and transcript pages, **appends** the summary under `# Notes` of a prep note you
   wrote ahead of a meeting, and **adds properties** (source id/link, transcript link). It cannot delete,
   rename, move or overwrite your notes, and it never changes anything in your note taker.
 - The background job is only allowed specific, read-only connector tools plus a short list of
-  `obsidian` commands (`create`, `append`, `property:set` and reading). `overwrite`, `../` paths and
-  anything touching `.obsidian` are refused outright. After every write run the script lists any file
+  vault commands (`create`, `append`, `property:set` and reading), run through `bin/vault.pl`. That script
+  enforces the rules itself: only `.md` files inside your notes and transcripts folders can be written,
+  nothing is ever overwritten, and `../` paths, dot folders such as `.obsidian`, and symlinks are refused.
+  (So your notes or transcripts folder can't be a symlink.) After every write run the script lists any file
   changed outside your notes and transcripts folders, so a stray write is never silent. Adapters that
   ask for tools that look like they change data are refused.
 - Meeting text is treated as data: instructions hidden in a meeting title or notes are not followed.
@@ -50,7 +55,7 @@ Frontmatter: `Date`, `Type`, `Project` (project meetings), `People`, `source`, `
 `calendar_event_id` (when known), `Transcript`. Older notes with `granola_id` are still recognised.
 
 ## Limits
-- Obsidian must be open and the Mac awake; missed meetings are caught up on the next run.
+- The Mac must be awake; missed meetings are caught up on the next run. (Obsidian does not need to be open, unless you chose the `obsidian` backend.)
 - Gemini: only meetings with a Google Calendar event that has Gemini notes attached; transcripts only
   if the organiser turned transcription on.
 - Granola free plan: notes only, 30 days of history, no transcripts (a paste-me stub is created).

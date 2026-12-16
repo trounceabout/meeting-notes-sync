@@ -68,7 +68,10 @@ export R_LAUNCHD_LOG="${SYNC_LOG_FILE%.log}.launchd.log"
 # launchd starts jobs with a tiny PATH, so list the folders holding the tools we need.
 tool_dir() { local p; p="$(command -v "$1" 2>/dev/null || true)"; [ -n "$p" ] && dirname "$p"; }
 claude_dir="$(tool_dir claude)";   [ -n "$claude_dir" ]   || die "Can't find the 'claude' command on your PATH"
-obsidian_dir="$(tool_dir obsidian)"; [ -n "$obsidian_dir" ] || die "Can't find the 'obsidian' command on your PATH (turn on the Obsidian CLI)"
+obsidian_dir=""
+if [ "$SYNC_VAULT_BACKEND" = "obsidian" ]; then   # only the CLI backend needs the obsidian command
+  obsidian_dir="$(tool_dir obsidian)"; [ -n "$obsidian_dir" ] || die "Can't find the 'obsidian' command on your PATH (turn on the Obsidian CLI)"
+fi
 R_PATH_VALUE="$(printf '%s\n' "$claude_dir" "$obsidian_dir" /opt/homebrew/bin /usr/local/bin /usr/bin /bin /usr/sbin /sbin | awk '!seen[$0]++' | paste -sd: -)"
 export R_PATH_VALUE
 

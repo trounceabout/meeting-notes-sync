@@ -33,6 +33,9 @@ echo "== 1. syntax and lint"
 for f in "$PKG"/bin/*.sh "$PKG"/lib/*.sh "$PKG"/tests/selftest.sh; do
   check "bash -n $(basename "$f")" bash -n "$f"
 done
+for f in "$PKG"/bin/*.pl "$PKG"/lib/*.pl "$PKG"/sources/*/transcript.pl; do
+  check "perl -c $(basename "$f")" perl -c "$f"
+done
 if command -v shellcheck >/dev/null 2>&1; then
   check "shellcheck (all scripts)" bash -c "cd '$PKG' && shellcheck bin/*.sh lib/*.sh tests/selftest.sh"
 else
@@ -88,6 +91,7 @@ make_config() { # make_config <dir> <extra config lines...>
     echo "SYNC_VAULT_PATH=\"$TMP/vault\""
     echo "SYNC_USER_NAME=\"Jane Doe\""
     echo "SYNC_STATE_DIR=\"$TMP/state\""
+    echo "SYNC_VAULT_BACKEND=\"obsidian\""   # most tests exercise the CLI backend; later lines override
     echo "SYNC_LOG_FILE=\"$TMP/sync.log\""
     for l in "$@"; do echo "$l"; done
   } > "$d/config.env"
@@ -137,7 +141,7 @@ check "prompt: filing rules included"           has "$TMP/prompt.txt" "ONE ON ON
 check "prompt: quoting rule tells how to escape \$" has "$TMP/prompt.txt" 'a dollar sign
 as \$, and a backtick as \`'
 check "prompt: quoting rule forbids single quotes"  has "$TMP/prompt.txt" "DOUBLE quotes, never"
-check "prompt: size rule (commands over ~9000 chars are refused)" has "$TMP/prompt.txt" "Keep EVERY obsidian command under 6000 characters"
+check "prompt: size rule (commands over ~9000 chars are refused)" has "$TMP/prompt.txt" "Keep EVERY vault command under 6000 characters"
 check "prompt: transcript page step present"    has "$TMP/prompt.txt" "TRANSCRIPT PAGE"
 # shellcheck disable=SC2016  # the single quotes are deliberate: we search for the literal text '$SYNC_'
 expect_empty "prompt: no unexpanded SYNC_ variables" "$(grep -n -E '\$SYNC_|\$\{SYNC_' "$TMP/prompt.txt" || true)"
@@ -312,6 +316,102 @@ DOC="$SAVE_DOC"
 check "doc without transcript = stub stays"          has "$TMP/vault/$PAGE" "Needs transcript"
 check "doc without transcript = warning logged"      has "$TMP/sync.log" "has no transcript"
 rm -f "$TMP/state/last_run"; rm -rf "$TMP/vault/Meetings" "$TMP/home2"
+
+echo "== 5d. file-based vault backend (no Obsidian app, no window)"
+make_config "$TMP/cfgF" 'SYNC_VAULT_BACKEND="files"'
+cp "$TMP/outA/filing-rules.md" "$TMP/cfgF/filing-rules.md"
+rm -rf "$TMP/state/lock"; : > "$TMP/prompt.txt"
+MNS_CONFIG_DIR="$TMP/cfgF" "$PKG/bin/sync.sh" --force --write >/dev/null 2>&1 || true
+check "files: prompt calls vault.pl"             has "$TMP/prompt.txt" "$PKG/bin/vault.pl create"
+check "files: prompt never mentions the CLI"     hasnt "$TMP/prompt.txt" "obsidian vault="
+check "files: only vault.pl commands allowed"    has "$TMP/prompt.txt.tools" "Bash($PKG/bin/vault.pl create *)"
+check "files: no obsidian tool allowed"          hasnt "$TMP/prompt.txt.tools" "Bash(obsidian"
+rm -rf "$TMP/state/lock"; : > "$TMP/prompt.txt"
+cat > "$TMP/fakebin/obsidian" <<'EOF'
+#!/bin/sh
+echo "obsidian was called" >> "$FAKE_OBSIDIAN_LOG"
+exit 1
+EOF
+FAKE_OBSIDIAN_LOG="$TMP/obsidian-called" MNS_CONFIG_DIR="$TMP/cfgF" "$PKG/bin/sync.sh" --force >/dev/null 2>&1 || true
+check "files: the Obsidian CLI is never started"  test ! -e "$TMP/obsidian-called"
+check "files: sync still runs with Obsidian closed" has "$TMP/prompt.txt" "MODE: dry-run"
+printf '#!/bin/sh\necho "1.0.0 (fake)"\n' > "$TMP/fakebin/obsidian"
+# A filing-rules.md rendered by an older version still names the CLI; the files backend must rewrite it.
+cp "$TMP/cfgF/filing-rules.md" "$TMP/cfgF/filing-rules.md.keep"
+printf '%s\n' 'a) REUSE: list folders with' '   obsidian vault=Test Vault files folder="Meetings/Projects"' >> "$TMP/cfgF/filing-rules.md"
+rm -rf "$TMP/state/lock"; : > "$TMP/prompt.txt"
+MNS_CONFIG_DIR="$TMP/cfgF" "$PKG/bin/sync.sh" --force >/dev/null 2>&1 || true
+check "files: old rules file is adapted to vault.pl" has "$TMP/prompt.txt" "$PKG/bin/vault.pl files folder=\"Meetings/Projects\""
+check "files: old rules file leaves no CLI mention"  hasnt "$TMP/prompt.txt" "obsidian vault="
+mv "$TMP/cfgF/filing-rules.md.keep" "$TMP/cfgF/filing-rules.md"
+make_config "$TMP/cfgSl" 'SYNC_NOTES_DIR="Meetings/Notes/"'
+check "trailing slash in a folder setting is refused" bash -c "! MNS_CONFIG_DIR='$TMP/cfgSl' '$PKG/bin/sync.sh' --force >/dev/null 2>&1"
+make_config "$TMP/cfgCo" 'SYNC_NOTES_DIR="Meetings: Notes"'
+check "colon in a folder setting is refused"          bash -c "! MNS_CONFIG_DIR='$TMP/cfgCo' '$PKG/bin/sync.sh' --force >/dev/null 2>&1"
+# schedule setup must not demand the Obsidian CLI when the files backend is used
+mkdir -p "$TMP/nocli"; ln -s "$TMP/fakebin/claude" "$TMP/nocli/claude"
+check "files backend: templates render without the obsidian command" bash -c "PATH='$TMP/nocli:/usr/bin:/bin' MNS_CONFIG_DIR='$TMP/cfgF' '$PKG/bin/render-templates.sh' --out '$TMP/outF' >/dev/null 2>&1"
+check "obsidian backend: still needs the obsidian command"          bash -c "! PATH='$TMP/nocli:/usr/bin:/bin' MNS_CONFIG_DIR='$TMP/cfgB' '$PKG/bin/render-templates.sh' --out '$TMP/outF2' >/dev/null 2>&1"
+make_config "$TMP/cfgBad" 'SYNC_VAULT_BACKEND="bogus"'
+check "bad backend name is refused"              bash -c "! MNS_CONFIG_DIR='$TMP/cfgBad' '$PKG/bin/sync.sh' --force >/dev/null 2>&1"
+
+# vault.pl itself, on a throwaway vault. Expected bytes were measured against the real Obsidian CLI.
+VT="$TMP/vt"; mkdir -p "$VT/Notes" "$VT/Other" "$VT/.obsidian"; echo '{}' > "$VT/.obsidian/app.json"
+V() { MNS_VAULT_ROOT="$VT" MNS_VAULT_WRITE_DIRS="Notes" "$PKG/bin/vault.pl" "$@"; }
+V create path="Notes/Sub Dir/One.md" content='---\nDate: 2026-01-02\nType:\n  - Standup\n---\nHello\tTab' >/dev/null
+printf -- '---\nDate: 2026-01-02\nType:\n  - Standup\n---\nHello\tTab' > "$TMP/exp1"
+check "create: same bytes as the Obsidian CLI (\\n and \\t expanded)" cmp "$VT/Notes/Sub Dir/One.md" "$TMP/exp1"
+check "create: an existing note is an error, not a copy"  bash -c "! MNS_VAULT_ROOT='$VT' MNS_VAULT_WRITE_DIRS=Notes '$PKG/bin/vault.pl' create path='Notes/Sub Dir/One.md' content=x | grep -q Created"
+check "create: the existing note is untouched"           cmp "$VT/Notes/Sub Dir/One.md" "$TMP/exp1"
+V append path="Notes/Sub Dir/One.md" content='\nsecond' >/dev/null
+V append path="Notes/Sub Dir/One.md" content='+tail' inline >/dev/null
+printf -- '---\nDate: 2026-01-02\nType:\n  - Standup\n---\nHello\tTab\n\nsecond+tail' > "$TMP/exp2"
+check "append: newline first, none with inline"          cmp "$VT/Notes/Sub Dir/One.md" "$TMP/exp2"
+V property:set name=source_id value=abc type=text path="Notes/Sub Dir/One.md" >/dev/null
+V property:set name=Type value='1:1,Team meeting' type=list path="Notes/Sub Dir/One.md" >/dev/null
+V property:set name=Transcript value='[[X - Transcript]]' type=text path="Notes/Sub Dir/One.md" >/dev/null
+V property:set name=Note value='a: b # c' type=text path="Notes/Sub Dir/One.md" >/dev/null
+printf -- '---\nDate: 2026-01-02\nType:\n  - 1:1\n  - Team meeting\nsource_id: abc\nTranscript: "[[X - Transcript]]"\nNote: "a: b # c"\n---\nHello\tTab\n\nsecond+tail' > "$TMP/exp3"
+check "property:set: replace list, add text, quote like Obsidian" cmp "$VT/Notes/Sub Dir/One.md" "$TMP/exp3"
+printf 'plain\n' > "$VT/Notes/Plain.md"; V property:set name=A value=b type=text path=Notes/Plain.md >/dev/null
+printf -- '---\nA: b\n---\nplain\n' > "$TMP/exp4"
+check "property:set: adds front matter to a bare note"   cmp "$VT/Notes/Plain.md" "$TMP/exp4"
+check "files: trailing slash on a folder is fine"        bash -c "MNS_VAULT_ROOT='$VT' '$PKG/bin/vault.pl' files folder='Notes/Sub Dir/' | grep -q One.md"
+V property:set name=hexid value=0x1F type=text path=Notes/Plain.md >/dev/null
+check "property:set: hex-looking id is quoted (stays text)" has "$VT/Notes/Plain.md" 'hexid: "0x1F"'
+chmod 600 "$VT/Notes/Plain.md"; V property:set name=B value=c type=text path=Notes/Plain.md >/dev/null
+check "property:set: keeps the note's permissions"       bash -c "[ \"\$(stat -f %Lp '$VT/Notes/Plain.md')\" = 600 ]"
+check "read: prints the note"                            bash -c "[ \"\$(MNS_VAULT_ROOT='$VT' '$PKG/bin/vault.pl' read path=Notes/Plain.md | head -1)\" = '---' ]"
+check "files: lists notes, skips dot folders"            bash -c "[ \"\$(MNS_VAULT_ROOT='$VT' '$PKG/bin/vault.pl' files | grep -c obsidian)\" = 0 ]"
+check "search: finds by words, any case"                 bash -c "MNS_VAULT_ROOT='$VT' '$PKG/bin/vault.pl' search query='HELLO tab' | grep -q 'Notes/Sub Dir/One.md'"
+check "search: says so when nothing matches"             bash -c "MNS_VAULT_ROOT='$VT' '$PKG/bin/vault.pl' search query=zzqq | grep -q 'No matches'"
+refused() {   # refused "<description>" <vault.pl args...>: must print Error and change nothing
+  local d="$1"; shift
+  local out; out="$(V "$@" 2>&1 || true)"
+  case "$out" in Error:*) ok "refused: $d" ;; *) bad "refused: $d (got: $out)" ;; esac
+}
+refused "dot dot path"            create path='Notes/../Other/x.md' content=1
+refused "outside the write folders" create path='Other/x.md' content=1
+refused "dot folder (.obsidian)"  create path='Notes/.obsidian/x.md' content=1
+refused "absolute path"           create path='/tmp/x.md' content=1
+refused "non-markdown file"       create path='Notes/x.txt' content=1
+refused "overwrite flag"          create path='Notes/y.md' content=1 overwrite
+refused "reading .obsidian"       read path='.obsidian/app.json'
+refused "property on other folder" property:set name=A value=b path='Other/x.md'
+refused "unknown command (move)"  move path='Notes/Plain.md' to='Other/'
+refused "append to a missing note" append path='Notes/nope.md' content=x
+ln -s "$TMP" "$VT/Notes/lnk"
+refused "symlink out of the vault" read path='Notes/lnk/doc.txt'
+refused "symlink out (write)"      create path='Notes/lnk/evil.md' content=1
+ln -s "$VT/Other" "$VT/Notes/inner"; ln -s "$VT/.obsidian" "$VT/Notes/inner2"
+refused "symlink to another vault folder (write)" create path='Notes/inner/evil.md' content=1
+refused "symlink to .obsidian (write)"            create path='Notes/inner2/evil.md' content=1
+refused "symlink to another vault folder (read)"  read path='Notes/inner/evil.md'
+check "nothing written via in-vault symlinks"     test ! -e "$VT/Other/evil.md" -a ! -e "$VT/.obsidian/evil.md"
+check "nothing was written through the symlink"          test ! -e "$TMP/evil.md"
+check "read-only mode refuses writes"                    bash -c "MNS_VAULT_READONLY=1 MNS_VAULT_ROOT='$VT' MNS_VAULT_WRITE_DIRS=Notes '$PKG/bin/vault.pl' create path=Notes/ro.md content=1 | grep -q Error"
+check "read-only mode wrote nothing"                     test ! -e "$VT/Notes/ro.md"
+check "Other/ and .obsidian untouched"                   bash -c "[ -z \"\$(ls '$VT/Other')\" ] && [ \"\$(cat '$VT/.obsidian/app.json')\" = '{}' ]"
 
 echo "== 6. adapters"
 rm -rf "$TMP/state/lock"; : > "$TMP/prompt.txt"
