@@ -382,6 +382,11 @@ refused "append to a missing note" append path='Notes/nope.md' content=x
 ln -s "$TMP" "$VT/Notes/lnk"
 refused "symlink out of the vault" read path='Notes/lnk/doc.txt'
 refused "symlink out (write)"      create path='Notes/lnk/evil.md' content=1
+ln -s "$VT/Other" "$VT/Notes/inner"; ln -s "$VT/.obsidian" "$VT/Notes/inner2"
+refused "symlink to another vault folder (write)" create path='Notes/inner/evil.md' content=1
+refused "symlink to .obsidian (write)"            create path='Notes/inner2/evil.md' content=1
+refused "symlink to another vault folder (read)"  read path='Notes/inner/evil.md'
+check "nothing written via in-vault symlinks"     test ! -e "$VT/Other/evil.md" -a ! -e "$VT/.obsidian/evil.md"
 check "nothing was written through the symlink"          test ! -e "$TMP/evil.md"
 check "read-only mode refuses writes"                    bash -c "MNS_VAULT_READONLY=1 MNS_VAULT_ROOT='$VT' MNS_VAULT_WRITE_DIRS=Notes '$PKG/bin/vault.pl' create path=Notes/ro.md content=1 | grep -q Error"
 check "read-only mode wrote nothing"                     test ! -e "$VT/Notes/ro.md"

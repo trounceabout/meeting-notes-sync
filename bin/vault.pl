@@ -65,7 +65,13 @@ sub check_path {
   # Symlink guard: the deepest part that exists must really live inside the vault, and the file itself
   # must not be a symlink.
   my $full = "$root/$p";
-  fail('path is a symlink') if -l $full;
+  # No part of the path may be a symlink (not just the file): a link inside the vault that points at another
+  # vault folder (say Notes/x -> .obsidian or Other) would otherwise get around the write-folder rule.
+  my $walk = $root;
+  for my $seg (split m{/}, $p) {
+    $walk .= "/$seg";
+    fail('path goes through a symlink') if -l $walk;
+  }
   my $probe = $full;
   $probe = dirname($probe) until -e $probe || $probe eq $root || length($probe) <= length($root);
   my $real = realpath($probe) // '';
