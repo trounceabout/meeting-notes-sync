@@ -5,4 +5,3 @@
 
 Requires a Mac, Claude Code, Obsidian (app open, command line interface enabled), a vault outside iCloud Drive, and the Claude connector for your note taker. Verify the download with the `.sha256` file. See the README for known limits.
 
-## What's changed
