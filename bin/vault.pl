@@ -50,6 +50,7 @@ delete $opt{vault};   # "vault=Name" is accepted and ignored: the vault is fixed
 # --- path safety ----------------------------------------------------------------
 sub check_path {
   my ($p, $write) = @_;
+  if (defined $p) { $p =~ s{/+}{/}g; $p =~ s{/$}{} if length($p) > 1; }   # tolerate "a//b/" like the real CLI
   fail('path is required') unless defined $p && length $p;
   fail('path must be a plain relative path') if $p =~ m{^/} || $p =~ /[\0\n\r]/;
   for my $seg (split m{/}, $p, -1) {
@@ -90,9 +91,11 @@ sub slurp { my ($f) = @_; open my $h, '<:raw', $f or fail("could not read $f"); 
 sub spit_atomic {   # write next to the target, then rename: a reader never sees half a file
   my ($f, $text) = @_;
   my $tmp = dirname($f) . "/.mns-vault-$$.tmp";
+  my $mode = (stat $f)[2];
   open my $h, '>:raw', $tmp or fail("could not write $f");
   print $h $text;
   close $h or fail("could not write $f");
+  chmod($mode & 07777, $tmp) if defined $mode;   # keep the note's permissions
   rename $tmp, $f or do { unlink $tmp; fail("could not write $f"); };
 }
 
@@ -196,7 +199,7 @@ sub yaml_scalar {
   return $v if $type =~ /^(number|checkbox|date|datetime)$/ && $v =~ /^[0-9A-Za-z:.\-+TZ ]+$/;
   my $needs = $v eq ''
     || $v =~ /^[\s\-?:,\[\]{}#&*!|>'"%@`]/ || $v =~ /\s$/ || $v =~ /: / || $v =~ / #/ || $v =~ /:$/
-    || $v =~ /^(?:true|false|null|yes|no|on|off|~)$/i || $v =~ /^[-+]?[0-9][0-9_.eE+-]*$/;
+    || $v =~ /^(?:true|false|null|yes|no|on|off|~)$/i || $v =~ /^[-+]?[0-9][0-9_.eE+-]*$/ || $v =~ /^[-+]?\.[0-9]/ || $v =~ /^0[xob][0-9a-f_]+$/i || $v =~ /^[-+]?\.(?:inf|nan)$/i;
   return $v unless $needs;
   (my $q = $v) =~ s/\\/\\\\/g; $q =~ s/"/\\"/g;
   return "\"$q\"";

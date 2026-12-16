@@ -33,13 +33,18 @@ tests/selftest.sh                                              checks the packag
 Every command that can change something is a **dry run unless you say otherwise**, and `--dry-run`
 always wins if combined with `--write` or `--apply`.
 
+> The helper scripts you run by hand (`apply-refile.sh`, `propose-refile.sh`, `backfill-transcript-stubs.sh`)
+> still use the Obsidian CLI, so they need the app open. Only the background sync is app-free.
+
 ## Safety model
 - It **creates** notes and transcript pages, **appends** the summary under `# Notes` of a prep note you
   wrote ahead of a meeting, and **adds properties** (source id/link, transcript link). It cannot delete,
   rename, move or overwrite your notes, and it never changes anything in your note taker.
 - The background job is only allowed specific, read-only connector tools plus a short list of
-  `obsidian` commands (`create`, `append`, `property:set` and reading). `overwrite`, `../` paths and
-  anything touching `.obsidian` are refused outright. After every write run the script lists any file
+  vault commands (`create`, `append`, `property:set` and reading), run through `bin/vault.pl`. That script
+  enforces the rules itself: only `.md` files inside your notes and transcripts folders can be written,
+  nothing is ever overwritten, and `../` paths, dot folders such as `.obsidian`, and symlinks are refused.
+  (So your notes or transcripts folder can't be a symlink.) After every write run the script lists any file
   changed outside your notes and transcripts folders, so a stray write is never silent. Adapters that
   ask for tools that look like they change data are refused.
 - Meeting text is treated as data: instructions hidden in a meeting title or notes are not followed.

@@ -41,7 +41,11 @@ Everything the person tells you lives in `~/.config/meeting-notes-sync/` (or `$M
   NOT need to be running and no window pops up. Only if the person wants the CLI backend (`obsidian`):
   the **app must be installed and the CLI enabled** (Settings > General > Command line
   interface). Test with `perl -e 'alarm 20; exec @ARGV' obsidian help </dev/null` (the guard stops a hang).
-  Then list vaults with `obsidian vaults verbose` and let the person pick one.
+  Then list vaults with `obsidian vaults verbose` and let the person pick one (this is how the vault name and
+  path are found; the background sync itself does not need the CLI).
+- The notes and transcripts folders must be real folders, not symlinks (the files backend refuses links).
+- The manual helpers (`apply-refile.sh`, `propose-refile.sh`, `backfill-transcript-stubs.sh`) still use the
+  Obsidian CLI: the app must be open and enabled for those.
 - **The vault must not live in iCloud Drive** (or another sync service that creates "placeholder"
   files); the CLI can fail on them. Offer to continue only if the person understands the risk.
 - Connectors the chosen note taker needs are connected in Claude (Granola: its connector; Gemini: BOTH

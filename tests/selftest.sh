@@ -336,6 +336,22 @@ FAKE_OBSIDIAN_LOG="$TMP/obsidian-called" MNS_CONFIG_DIR="$TMP/cfgF" "$PKG/bin/sy
 check "files: the Obsidian CLI is never started"  test ! -e "$TMP/obsidian-called"
 check "files: sync still runs with Obsidian closed" has "$TMP/prompt.txt" "MODE: dry-run"
 printf '#!/bin/sh\necho "1.0.0 (fake)"\n' > "$TMP/fakebin/obsidian"
+# A filing-rules.md rendered by an older version still names the CLI; the files backend must rewrite it.
+cp "$TMP/cfgF/filing-rules.md" "$TMP/cfgF/filing-rules.md.keep"
+printf '%s\n' 'a) REUSE: list folders with' '   obsidian vault=Test Vault files folder="Meetings/Projects"' >> "$TMP/cfgF/filing-rules.md"
+rm -rf "$TMP/state/lock"; : > "$TMP/prompt.txt"
+MNS_CONFIG_DIR="$TMP/cfgF" "$PKG/bin/sync.sh" --force >/dev/null 2>&1 || true
+check "files: old rules file is adapted to vault.pl" has "$TMP/prompt.txt" "$PKG/bin/vault.pl files folder=\"Meetings/Projects\""
+check "files: old rules file leaves no CLI mention"  hasnt "$TMP/prompt.txt" "obsidian vault="
+mv "$TMP/cfgF/filing-rules.md.keep" "$TMP/cfgF/filing-rules.md"
+make_config "$TMP/cfgSl" 'SYNC_NOTES_DIR="Meetings/Notes/"'
+check "trailing slash in a folder setting is refused" bash -c "! MNS_CONFIG_DIR='$TMP/cfgSl' '$PKG/bin/sync.sh' --force >/dev/null 2>&1"
+make_config "$TMP/cfgCo" 'SYNC_NOTES_DIR="Meetings: Notes"'
+check "colon in a folder setting is refused"          bash -c "! MNS_CONFIG_DIR='$TMP/cfgCo' '$PKG/bin/sync.sh' --force >/dev/null 2>&1"
+# schedule setup must not demand the Obsidian CLI when the files backend is used
+mkdir -p "$TMP/nocli"; ln -s "$TMP/fakebin/claude" "$TMP/nocli/claude"
+check "files backend: templates render without the obsidian command" bash -c "PATH='$TMP/nocli:/usr/bin:/bin' MNS_CONFIG_DIR='$TMP/cfgF' '$PKG/bin/render-templates.sh' --out '$TMP/outF' >/dev/null 2>&1"
+check "obsidian backend: still needs the obsidian command"          bash -c "! PATH='$TMP/nocli:/usr/bin:/bin' MNS_CONFIG_DIR='$TMP/cfgB' '$PKG/bin/render-templates.sh' --out '$TMP/outF2' >/dev/null 2>&1"
 make_config "$TMP/cfgBad" 'SYNC_VAULT_BACKEND="bogus"'
 check "bad backend name is refused"              bash -c "! MNS_CONFIG_DIR='$TMP/cfgBad' '$PKG/bin/sync.sh' --force >/dev/null 2>&1"
 
@@ -360,6 +376,11 @@ check "property:set: replace list, add text, quote like Obsidian" cmp "$VT/Notes
 printf 'plain\n' > "$VT/Notes/Plain.md"; V property:set name=A value=b type=text path=Notes/Plain.md >/dev/null
 printf -- '---\nA: b\n---\nplain\n' > "$TMP/exp4"
 check "property:set: adds front matter to a bare note"   cmp "$VT/Notes/Plain.md" "$TMP/exp4"
+check "files: trailing slash on a folder is fine"        bash -c "MNS_VAULT_ROOT='$VT' '$PKG/bin/vault.pl' files folder='Notes/Sub Dir/' | grep -q One.md"
+V property:set name=hexid value=0x1F type=text path=Notes/Plain.md >/dev/null
+check "property:set: hex-looking id is quoted (stays text)" has "$VT/Notes/Plain.md" 'hexid: "0x1F"'
+chmod 600 "$VT/Notes/Plain.md"; V property:set name=B value=c type=text path=Notes/Plain.md >/dev/null
+check "property:set: keeps the note's permissions"       bash -c "[ \"\$(stat -f %Lp '$VT/Notes/Plain.md')\" = 600 ]"
 check "read: prints the note"                            bash -c "[ \"\$(MNS_VAULT_ROOT='$VT' '$PKG/bin/vault.pl' read path=Notes/Plain.md | head -1)\" = '---' ]"
 check "files: lists notes, skips dot folders"            bash -c "[ \"\$(MNS_VAULT_ROOT='$VT' '$PKG/bin/vault.pl' files | grep -c obsidian)\" = 0 ]"
 check "search: finds by words, any case"                 bash -c "MNS_VAULT_ROOT='$VT' '$PKG/bin/vault.pl' search query='HELLO tab' | grep -q 'Notes/Sub Dir/One.md'"

@@ -94,6 +94,7 @@ trap cleanup EXIT   # always release the lock and tidy up, even on errors
 # $VC is the command prefix used in the prompt and in the allowed-tools patterns below.
 if [ "$SYNC_BACKEND_IS_FILES" = 1 ]; then
   VC="$MNS_PKG_DIR/bin/vault.pl"
+  case "$VC" in *.obsidian*|*..*) die "The package folder path contains '.obsidian' or '..' ($MNS_PKG_DIR); the safety rules would refuse every command. Move the folder.";; esac
   case "$VC" in *" "*) die "The package folder has a space in its path ($MNS_PKG_DIR). Move it, or set SYNC_VAULT_BACKEND=\"obsidian\".";; esac
   export MNS_VAULT_ROOT="$SYNC_VAULT_PATH"
   export MNS_VAULT_WRITE_DIRS="$SYNC_NOTES_DIR:$SYNC_TRANSCRIPTS_DIR"
@@ -157,6 +158,8 @@ DENIED='Bash(* overwrite),Bash(*" overwrite *),Bash(*../*),Bash(*/.."),Bash(*.ob
 # they can never drift apart. Edit it to change how meetings are categorised.
 [ -f "$MNS_RULES_FILE" ] || { log "Missing $MNS_RULES_FILE. Run bin/render-templates.sh and copy filing-rules.md there."; exit 1; }
 FILING_RULES="$(cat "$MNS_RULES_FILE")"
+# A rules file rendered by an older version names the Obsidian CLI directly; use whichever vault command is active.
+FILING_RULES="${FILING_RULES//obsidian vault=$VAULT /$VC }"
 
 # Optional free-text instructions the user wrote during setup (or later).
 EXTRA_BLOCK=""

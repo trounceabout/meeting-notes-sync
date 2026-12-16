@@ -75,7 +75,7 @@ case "$SYNC_WEEKDAYS_ONLY" in 0|1) ;; *) die "SYNC_WEEKDAYS_ONLY must be 0 or 1"
 case "$SYNC_VAULT_BACKEND" in files|obsidian) ;; *) die "SYNC_VAULT_BACKEND must be files or obsidian (got '$SYNC_VAULT_BACKEND')";; esac
 for n in SYNC_NOTES_DIR SYNC_TRANSCRIPTS_DIR SYNC_PEOPLE_DIR SYNC_ONE_ON_ONE_DIR SYNC_ONE_ON_ONE_TRANSCRIPTS_DIR; do
   v="${!n}"
-  case "$v" in ''|/*|.*|*,*|*\"*|*\'*|*..*|*$'\n'*) die "$n must be a plain relative folder name (got '$v')";; esac
+  case "$v" in ''|/*|.*|*/|*:*|*,*|*\"*|*\'*|*..*|*$'\n'*) die "$n must be a plain relative folder name without a trailing / or : (got '$v')";; esac
 done
 for n in SYNC_POLL_MINUTES SYNC_HOURS_START SYNC_HOURS_END SYNC_TRANSCRIPT_RETENTION_DAYS; do
   case "${!n}" in ''|*[!0-9]*) die "$n must be a whole number";; esac
