@@ -1,0 +1,44 @@
+FILING (a note's Type decides its folder; every path starts with {{NOTES_DIR}}/).
+Pick exactly ONE of the categories below, checking them in this order.
+
+1) ONE ON ONE. It is a 1:1 ONLY if the TITLE says so: it contains "1:1" or "one on one"
+   (any case), or is just two names such as "{{USER_FIRST}} / Alex", "Alex / {{USER_FIRST}}",
+   "{{USER_FIRST}} <> Alex".
+   The NUMBER OF ATTENDEES DOES NOT MATTER: {{USER_FIRST}} has many two-person project syncs and
+   design discussions that are NOT 1:1s ({{ONE_ON_ONE_SENTENCE}}). A topic title
+   ("Quote flow design", "... with Alex") is not a 1:1, even with one other attendee.
+   When unsure, it is NOT a 1:1.
+   Type: 1:1 ->
+     {{NOTES_DIR}}/{{ONE_ON_ONE_DIR}}/<YYYY>/<MM.DD.YY> <Other Person's First Name>.md
+     (ALWAYS include the other person's first name, e.g. "12.10.26 Alex.md".)
+
+2) STANDUP. Title contains "standup" (any case). Type: Standup ->
+     {{NOTES_DIR}}/Standups/<Title> <Mon DD>.md
+
+3) ALL-HANDS. Company- or department-wide meetings ("All Hands", "All-Hands", "town hall",
+   "state of the company", or an invite with 50+ attendees). Type: All-hands ->
+     {{NOTES_DIR}}/All-hands/<Title>.md
+
+4) TEAM MEETING. A recurring team call about running the team, not about one project (the
+   meeting is a recurring calendar event; e.g. "Weekly Team Call", "Monthly Planning Sync").
+   Type: Team meeting ->
+     {{NOTES_DIR}}/Team meetings/<Title> <Mon DD>.md
+   (the date is added because recurring titles repeat)
+
+5) PROJECT MEETING. Everything else: project syncs, design reviews, demos, working sessions,
+   discussions. Type: Project meeting. First choose the PROJECT NAME:
+     a) REUSE: list existing folders with
+        obsidian vault={{VAULT}} files folder="{{NOTES_DIR}}/Projects"
+        If the meeting clearly belongs to one of those project folders, use that exact name.
+{{LINEAR_STEP}}
+     c) NEW: only if the meeting is clearly centred on ONE specific project that matches
+        neither, use a short topic name (max 4 words, Title Case).
+     d) NOT SURE: use the folder "Unsorted" and write no Project property. Never guess.
+   Clean the project name for use as a folder: replace ":" and "/" with a space, remove the
+   other illegal characters, collapse spaces, trim (e.g. "ABC: Roadmap / Phase 2" becomes
+   "ABC Roadmap Phase 2"). Never create two folders for the same project.
+   Path ->  {{NOTES_DIR}}/Projects/<Project name>/<Title>.md
+
+FILE NAMES: remove characters that are illegal in file names (/ \ : * ? " < > |) from <Title>,
+then collapse any run of spaces into a single space and trim the ends. If the target path
+already exists, append " (2)" before ".md". Never overwrite.

@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <!-- A unique name for this job. Used by launchctl to start/stop it. -->
+  <key>Label</key>
+  <string>{{LAUNCHD_LABEL}}</string>
+
+  <!-- What to run: the sync script, in WRITE mode (without --write it only does a dry run).
+       The script itself skips the hours/days you configured. -->
+  <key>ProgramArguments</key>
+  <array>
+    <string>/bin/bash</string>
+    <string>{{SYNC_SCRIPT}}</string>
+    <string>--write</string>
+  </array>
+
+  <!-- Tell the script where this person's config lives. -->
+  <!-- launchd starts jobs with a very small PATH, so spell out where claude, obsidian and
+       perl live. -->
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>MNS_CONFIG_DIR</key>
+    <string>{{CONFIG_DIR}}</string>
+    <key>PATH</key>
+    <string>{{PATH_VALUE}}</string>
+  </dict>
+
+  <!-- Run every N seconds. -->
+  <key>StartInterval</key>
+  <integer>{{INTERVAL_SECONDS}}</integer>
+
+  <!-- Also run once as soon as the job is loaded (handy for a first test, and after login). -->
+  <key>RunAtLoad</key>
+  <true/>
+
+  <!-- Run at low priority so it never slows down your work. -->
+  <key>ProcessType</key>
+  <string>Background</string>
+
+  <!-- The script writes its own detailed log. These two catch anything launchd itself sees,
+       such as a crash on startup. -->
+  <key>StandardOutPath</key>
+  <string>{{LAUNCHD_LOG}}</string>
+  <key>StandardErrorPath</key>
+  <string>{{LAUNCHD_LOG}}</string>
+</dict>
+</plist>

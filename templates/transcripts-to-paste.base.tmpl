@@ -1,0 +1,60 @@
+# Transcripts to paste
+# Lists the transcript pages created by the meeting-notes sync. A page that has had a real
+# transcript pasted into it is far bigger than the ~350-byte empty template, so "pasted or not" is
+# worked out from the file size and nobody has to change the Status property by hand.
+
+filters:
+  and:
+    - file.inFolder("{{TRANSCRIPTS_DIR}}")
+    - 'file.ext == "md"'
+
+formulas:
+  state: '{{STATE_FORMULA}}'
+  days_left: '{{DAYS_LEFT_FORMULA}}'
+
+properties:
+  file.name:
+    displayName: Transcript
+  note.Date:
+    displayName: Meeting date
+  note.Meeting:
+    displayName: Meeting note
+  formula.state:
+    displayName: State
+  formula.days_left:
+    displayName: "Days left"
+  file.folder:
+    displayName: Folder
+
+views:
+  - type: table
+    name: "To paste"
+    filters:
+      and:
+        - 'formula.state == "Needs transcript"'
+    order:
+      - file.name
+      - note.Date
+      - formula.days_left
+      - note.Meeting
+      - file.folder
+    sort:
+      - property: note.Date
+        direction: ASC
+    summaries:
+      file.name: Filled
+
+  - type: table
+    name: "All transcripts"
+    order:
+      - file.name
+      - note.Date
+      - formula.state
+      - note.Meeting
+      - file.folder
+    sort:
+      - property: note.Date
+        direction: DESC
+    groupBy:
+      property: formula.state
+      direction: ASC
