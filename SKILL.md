@@ -37,7 +37,9 @@ Everything the person tells you lives in `~/.config/meeting-notes-sync/` (or `$M
 
 ### 1. Preflight (report problems plainly; fix nothing without asking)
 - `uname` is Darwin. `claude --version` works (this is the engine the job runs).
-- Obsidian: the **app must be installed and the CLI enabled** (Settings > General > Command line
+- Obsidian: the default backend (`SYNC_VAULT_BACKEND="files"`) writes the vault folder directly, so Obsidian does
+  NOT need to be running and no window pops up. Only if the person wants the CLI backend (`obsidian`):
+  the **app must be installed and the CLI enabled** (Settings > General > Command line
   interface). Test with `perl -e 'alarm 20; exec @ARGV' obsidian help </dev/null` (the guard stops a hang).
   Then list vaults with `obsidian vaults verbose` and let the person pick one.
 - **The vault must not live in iCloud Drive** (or another sync service that creates "placeholder"
@@ -84,7 +86,7 @@ If it fails, read the log (`SYNC_LOG_FILE`), explain the cause, and fix the conf
    Then, if `SYNC_TRANSCRIPT_MODE` is `stub`/`auto`, offer `$PKG/bin/backfill-transcript-stubs.sh` (plan first, `--apply` after OK).
 2. If the transcripts base is wanted and `Bases/Transcripts to paste.base` does not exist in the vault, copy `rendered/Transcripts to paste.base` there.
 3. "Turn on the automatic schedule?" Run `$PKG/bin/schedule.sh enable --dry-run`, show it, then on a clear yes `$PKG/bin/schedule.sh enable`. Confirm with `schedule.sh status`.
-4. Tell the person how to pause (`pause`), check (`status`), and remove (`uninstall`) in plain words, and that the Obsidian app must be open for the job to work.
+4. Tell the person how to pause (`pause`), check (`status`), and remove (`uninstall`) in plain words, and that Obsidian does not need to be open (only with the `obsidian` backend).
 
 ## ADD A NOTE TAKER
 1. Copy `$PKG/sources/_template/` to `~/.config/meeting-notes-sync/sources/<name>/`.

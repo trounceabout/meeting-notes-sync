@@ -9,7 +9,7 @@ takers with a small adapter (see `sources/_template/`). macOS only.
 
 ## What you need
 - A Mac, with **Claude Code** installed (the job runs `claude -p` in the background).
-- **Obsidian** (app open) with the **command line interface enabled** (Settings > General).
+- **Obsidian** to read your notes. The sync writes straight into the vault folder, so Obsidian does **not** need to be open (and no window pops up). Only the optional `SYNC_VAULT_BACKEND="obsidian"` mode needs the app open with the **command line interface enabled** (Settings > General).
 - A vault that is **not** inside iCloud Drive (placeholder files break the CLI).
 - The Claude **connector** for your note taker: Granola, or both **Google Calendar and Google Drive** for Gemini.
 - Optional: the Linear connector (read-only) to use Linear project names for project folders.
@@ -50,7 +50,7 @@ Frontmatter: `Date`, `Type`, `Project` (project meetings), `People`, `source`, `
 `calendar_event_id` (when known), `Transcript`. Older notes with `granola_id` are still recognised.
 
 ## Limits
-- Obsidian must be open and the Mac awake; missed meetings are caught up on the next run.
+- The Mac must be awake; missed meetings are caught up on the next run. (Obsidian does not need to be open, unless you chose the `obsidian` backend.)
 - Gemini: only meetings with a Google Calendar event that has Gemini notes attached; transcripts only
   if the organiser turned transcription on.
 - Granola free plan: notes only, 30 days of history, no transcripts (a paste-me stub is created).

@@ -40,6 +40,7 @@ done
 : "${SYNC_TIMEZONE:=UTC}"
 # Folder layout inside the vault (all relative to the vault root)
 : "${SYNC_NOTES_DIR:=Meetings/Meeting notes}"
+: "${SYNC_VAULT_BACKEND:=files}"   # files = write the vault folder directly (no Obsidian window); obsidian = use the Obsidian CLI
 : "${SYNC_TRANSCRIPTS_DIR:=Meetings/Transcripts}"
 : "${SYNC_PEOPLE_DIR:=People}"
 : "${SYNC_ONE_ON_ONE_DIR:=One on Ones}"                 # folder (under SYNC_NOTES_DIR) for 1:1s
@@ -71,6 +72,7 @@ case "$SYNC_USE_LINEAR" in 0|1) ;; *) die "SYNC_USE_LINEAR must be 0 or 1";; esa
 case "$SYNC_WEEKDAYS_ONLY" in 0|1) ;; *) die "SYNC_WEEKDAYS_ONLY must be 0 or 1";; esac
 # Folder settings end up inside permission patterns for the background job, so they must be plain
 # relative folder names: no commas (they split the list), no quotes, no leading "/" or ".", no "..".
+case "$SYNC_VAULT_BACKEND" in files|obsidian) ;; *) die "SYNC_VAULT_BACKEND must be files or obsidian (got '$SYNC_VAULT_BACKEND')";; esac
 for n in SYNC_NOTES_DIR SYNC_TRANSCRIPTS_DIR SYNC_PEOPLE_DIR SYNC_ONE_ON_ONE_DIR SYNC_ONE_ON_ONE_TRANSCRIPTS_DIR; do
   v="${!n}"
   case "$v" in ''|/*|.*|*,*|*\"*|*\'*|*..*|*$'\n'*) die "$n must be a plain relative folder name (got '$v')";; esac
