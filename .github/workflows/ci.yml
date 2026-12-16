@@ -1,0 +1,24 @@
+# Runs the same checks you run by hand: shellcheck + the self-test. This is the check that
+# branch protection requires before anything can be merged into main.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    # macOS because the project targets macOS (BSD date, plutil, launchd tooling).
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Make sure shellcheck is available
+        run: command -v shellcheck >/dev/null || brew install shellcheck
+      - name: Lint
+        run: shellcheck -x bin/*.sh lib/*.sh tests/selftest.sh
+      - name: Self-test
+        run: tests/selftest.sh

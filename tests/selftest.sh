@@ -263,6 +263,18 @@ check "refile: 5 unsafe lines rejected"          bash -c "[ \$(printf '%s\n' '$R
 check "refile: the legitimate move is planned"   bash -c "printf '%s\n' '$REFILE_OUT' | grep -q 'Team meetings/a.md'"
 check "refile: nothing was written outside"      test ! -e "$TMP/escape.md"
 
+echo "== 6c. release tooling"
+check "VERSION is MAJOR.MINOR.PATCH"             bash -c "tr -d '[:space:]' < '$PKG/VERSION' | grep -Eq '^[0-9]+\\.[0-9]+\\.[0-9]+\$'"
+check "release.sh: no version is refused"        bash -c "! '$PKG/bin/release.sh' >/dev/null 2>&1"
+check "release.sh: bad version is refused"       bash -c "! '$PKG/bin/release.sh' 1.0 >/dev/null 2>&1"
+check "release.sh: unknown flag is refused"      bash -c "! '$PKG/bin/release.sh' 1.0.1 --bogus >/dev/null 2>&1"
+check "release.sh -h works"                      bash -c "'$PKG/bin/release.sh' -h | grep -q 'bin/release.sh'"
+for w in ci release; do
+  check "workflow $w.yml exists"                 test -s "$PKG/.github/workflows/$w.yml"
+done
+check "release workflow checks tag vs VERSION"   has "$PKG/.github/workflows/release.yml" "does not match VERSION"
+check "release workflow requires tag on main"    has "$PKG/.github/workflows/release.yml" "Tag is not on main"
+
 echo "== 7. schedule helper (fake launchctl, fake HOME)"
 cat > "$TMP/fakebin/launchctl" <<'EOF2'
 #!/bin/sh
